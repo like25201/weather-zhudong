@@ -20,10 +20,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -36,7 +36,10 @@ jobs:
         env:
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
-      - run: python scripts/fetch.py site/data
+      - id: fetch
+        run: python scripts/fetch.py site/data
+        timeout-minutes: 4           # 卡住或失敗都不能擋住後面的通知
+        continue-on-error: true
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
       - uses: actions/cache/restore@v6
@@ -59,8 +62,18 @@ jobs:
             notify-state.json
             accuracy.json
           key: notify-state-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: 觀測與預報抓取失敗時不部署（保留上一版）
+        if: steps.fetch.outcome != 'success'
+        run: exit 1
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
       - id: deploy
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+      - name: 發布失敗，30 秒後再試
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 30
+      - id: deploy_retry
+        if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v5

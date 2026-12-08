@@ -73,10 +73,9 @@ function renderNow() {
     <div class="grid">
       <div><small>濕度</small><b>${s.rh == null ? NA : Math.round(s.rh)+"%"}</b></div>
       <div><small>風速 m/s</small><b>${f1(s.wind)}</b><small>${compass(s.wdir)}</small></div>
-      <div><small>今日雨量 mm</small><b>${f1(s.today)}</b></div>
-      <div><small>1 小時雨量 mm</small><b>${f1(r?.h1)}</b></div>
+      <div><small>今日雨量 mm</small><b>${f1(s.today)}</b><small>${esc(s.name)}站</small></div>
+      <div><small>1 小時雨量 mm</small><b>${f1(r?.h1)}</b><small>${r ? esc(r.name)+"站" : NA}</small></div>
       <div><small>氣壓 hPa</small><b>${f1(s.pres)}</b></div>
-      <div><small>雨量站</small><b>${esc(r?.name || NA)}</b></div>
     </div>`;
 }
 

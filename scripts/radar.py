@@ -54,8 +54,8 @@ def parse_grid(text):
     return g
 
 
-def cells(g, radius_km, home=fetch.HOME):
-    """半徑內的格點 (lat, lon, 值)；缺值（<= -90）略過。"""
+def cells(g, radius_km, home=fetch.HOME, missing=False):
+    """半徑內的格點 (lat, lon, 值)；缺值（<= -90）略過，missing=True 則保留。"""
     span_lat = radius_km / 111.0
     span_lon = radius_km / (111.0 * math.cos(math.radians(home[0])))
     lat0, lon0 = g["lat0"] + DLAT, g["lon0"] + DLON
@@ -66,7 +66,7 @@ def cells(g, radius_km, home=fetch.HOME):
         for i in xs:
             lon = lon0 + i * g["res"]
             v = g["v"][j * g["nx"] + i]
-            if v > -90 and fetch.km(home, (lat, lon)) <= radius_km:
+            if (missing or v > -90) and fetch.km(home, (lat, lon)) <= radius_km:
                 yield lat, lon, v
 
 
@@ -75,6 +75,19 @@ def grid_max(g, radius_km):
     vals = [v for _, _, v in cells(g, radius_km)]
     expect = math.pi * radius_km ** 2 / (g["res"] * 111) / (g["res"] * 101)
     return max(vals) if len(vals) >= expect / 2 else None
+
+
+def counts(g, radius_km):
+    """診斷用：半徑內各類格點數。-99 與 -999 的實際意義尚待用紀錄確認。"""
+    c = {"m999": 0, "m99": 0, "other_neg": 0, "zero": 0, "pos": 0}
+    for _, _, v in cells(g, radius_km, missing=True):
+        c["m999" if v <= -900 else "m99" if v == -99 else "other_neg" if v < 0 else "zero" if v == 0 else "pos"] += 1
+    return c
+
+
+def diagnose(g, diag, name):
+    if diag is not None:
+        diag[name] = {"time": g["time"], "town": counts(g, TOWN_KM), "area": counts(g, RADIUS_KM)}
 
 
 def age_min(iso, now):
@@ -88,17 +101,23 @@ def log_times(label, text):
     return text
 
 
-def radar_section(text, now):
+def radar_section(text, now, diag=None):
     g = parse_grid(text)
+    diagnose(g, diag, "radar")
     if age_min(g["time"], now) > STALE_MIN:
         raise ValueError(f"回波資料過舊（{g['time']}）")
     # 回波缺值常代表「沒有回波」，因此不套用半數有效的限制
-    vals = [v for _, _, v in cells(g, RADIUS_KM)]
+    raw = [v for _, _, v in cells(g, RADIUS_KM, missing=True)]
+    # 但整個範圍都是 -999（推定為無觀測）或沒有任何格點時，不能當成沒下雨
+    if all(v <= -900 for v in raw):
+        raise ValueError("竹東周邊回波無觀測資料")
+    vals = [v for v in raw if v > -90]
     return {"time": g["time"], "max_dbz": max(vals) if vals else 0.0, "valid": len(vals)}
 
 
-def qpf_section(text, now):
+def qpf_section(text, now, diag=None):
     g = parse_grid(text)
+    diagnose(g, diag, "qpf")
     if age_min(g["time"], now) > STALE_MIN:
         raise ValueError(f"預報資料過舊（{g['time']}）")
     town, area = grid_max(g, TOWN_KM), grid_max(g, RADIUS_KM)
@@ -181,8 +200,9 @@ def main(outdir="site/data", state_path="notify-state.json"):
     if not key:
         sys.exit("缺少環境變數 CWA_API_KEY")
     now = datetime.now(fetch.TPE)
-    radar = fetch.section(lambda: radar_section(log_times("回波格點", file_text("O-A0059-001", key)), now))
-    qpf = fetch.section(lambda: qpf_section(log_times("1小時預報", file_text("F-B0046-001", key)), now))
+    diag = {}
+    radar = fetch.section(lambda: radar_section(log_times("回波格點", file_text("O-A0059-001", key)), now, diag))
+    qpf = fetch.section(lambda: qpf_section(log_times("1小時預報", file_text("F-B0046-001", key)), now, diag))
     alert = run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
     try:
         accuracy.run(outdir, os.path.join(os.path.dirname(state_path), "accuracy.json"),
@@ -193,9 +213,10 @@ def main(outdir="site/data", state_path="notify-state.json"):
                                                  previous_frames(os.environ.get("SITE_URL"))))
     for n, s in (("回波格點", radar), ("1小時預報", qpf), ("回放圖", frames)):
         print(n, "OK" if s["ok"] else "失敗 " + s["error"])
+    print("格點統計", diag)
     os.makedirs(outdir, exist_ok=True)
     with open(os.path.join(outdir, "rain.json"), "w", encoding="utf-8") as f:
-        json.dump({"radar": radar, "qpf": qpf, "frames": frames, "built": fetch.now()}, f,
+        json.dump({"radar": radar, "qpf": qpf, "frames": frames, "diag": diag, "built": fetch.now()}, f,
                   ensure_ascii=False, separators=(",", ":"))
 
 

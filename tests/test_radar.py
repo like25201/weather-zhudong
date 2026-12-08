@@ -38,6 +38,17 @@ class R(unittest.TestCase):
         self.assertFalse(fetch.section(lambda: radar.radar_section(grid(), NOW + timedelta(hours=1)))["ok"])
         self.assertFalse(fetch.section(lambda: radar.radar_section("{}", NOW))["ok"])
 
+    def test_radar_no_observation_is_not_dry(self):
+        self.assertFalse(fetch.section(lambda: radar.radar_section(grid(-999), NOW))["ok"])
+        self.assertEqual(radar.radar_section(grid(-99), NOW)["max_dbz"], 0.0)
+        self.assertEqual(radar.radar_section(grid(-999, spot=(24.736, 121.090, 35)), NOW)["max_dbz"], 35)
+
+    def test_diag_kept_when_section_fails(self):
+        d = {}
+        self.assertFalse(fetch.section(lambda: radar.qpf_section(grid(-99), NOW, d))["ok"])
+        self.assertGreater(d["qpf"]["area"]["m99"], 300)
+        self.assertEqual(d["qpf"]["area"]["zero"], 0)
+
     def test_notify_flow(self):
         wet = {"ok": True, "data": {"max_dbz": 45}}
         bad = {"ok": False, "data": None}
