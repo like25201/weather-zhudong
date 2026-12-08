@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """快下雨通知：判斷規則＋LINE 推播。金鑰只讀環境變數。"""
-import json, urllib.error, urllib.request, uuid
+import json, os, sys, urllib.error, urllib.request, uuid
 from datetime import datetime, timedelta
 
 DBZ_MIN = 30            # 20 公里內最大回波
@@ -62,3 +62,18 @@ def push(token, user_id, text, retry_key, opener=urllib.request.urlopen):
     except Exception as e:
         print(f"LINE 推播失敗 {type(e).__name__}")
     return False
+
+
+def send_test(env=os.environ, sender=push):
+    """手動確認 LINE 設定用；只傳一則給自己。"""
+    token, user = env.get("LINE_TOKEN", "").strip(), env.get("LINE_USER_ID", "").strip()
+    missing = [n for n, v in (("LINE_TOKEN", token), ("LINE_USER_ID", user)) if not v]
+    if missing:
+        sys.exit("缺少 secrets：" + "、".join(missing))
+    if not sender(token, user, "竹東天氣｜測試訊息\n收到這則代表 LINE 通知設定成功。", str(uuid.uuid4())):
+        sys.exit("測試推播失敗")
+    print("測試推播已送出")
+
+
+if __name__ == "__main__":
+    send_test()

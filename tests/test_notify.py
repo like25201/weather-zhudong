@@ -63,6 +63,13 @@ class T(unittest.TestCase):
         self.assertTrue(notify.push("t", "u", "x", "k", fail(409)))
         self.assertFalse(notify.push("t", "u", "x", "k", fail(429)))
 
+    def test_send_test(self):
+        got = []
+        notify.send_test({"LINE_TOKEN": "t", "LINE_USER_ID": "u"}, lambda *a: got.append(a) or True)
+        self.assertEqual(len(got), 1)
+        with self.assertRaises(SystemExit):
+            notify.send_test({}, lambda *a: True)
+
 
 if __name__ == "__main__":
     unittest.main()

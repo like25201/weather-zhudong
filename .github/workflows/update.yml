@@ -1,6 +1,11 @@
 name: update-weather
 on:
   workflow_dispatch:        # Cloudflare 定時呼叫
+    inputs:
+      test_line:
+        description: 發一則 LINE 測試訊息
+        type: boolean
+        default: false
   schedule:
     - cron: "17,47 * * * *" # 備援
   push:
@@ -25,6 +30,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m unittest discover -s tests
+      - name: LINE 測試推播
+        if: ${{ inputs.test_line == true }}
+        run: python scripts/notify.py
+        env:
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
       - run: python scripts/fetch.py site/data
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
