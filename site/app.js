@@ -38,6 +38,11 @@ async function load() {
   for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
   const last = state.rain?.frames?.ok ? state.rain.frames.data.frames.at(-1) : null;
   if (last && ageMin(last.time) > 40) problems.push(`雷達回放圖停在 ${stamp(last.time)}，氣象署來源可能停更。`);
+  for (const [n, sec] of [["氣象站", state.obs?.weather], ["雨量站", state.obs?.rain]]) {
+    const newest = sec?.ok ? Math.max(...sec.data.map(x => Date.parse(x.time) || 0)) : null;
+    if (newest && (Date.now() - newest) / 60000 > 90)
+      problems.push(`${n}觀測停在 ${stamp(new Date(newest).toISOString())}，氣象署開放資料可能停更。`);
+  }
   const built = state.obs?.built || state.fc?.built;
   if (built && ageMin(built) > 45) problems.push(`資料已超過 ${Math.floor(ageMin(built))} 分鐘沒更新（最後更新 ${stamp(built)}），排程可能停了。`);
   $("diag").hidden = !problems.length;
@@ -325,9 +330,14 @@ function renderTyphoon() {
   const sec = state.ty?.typhoon;
   if (tyLayer) tyLayer.clearLayers();
   if (!sec?.ok || ageMin(sec.fetched) > 180) { $("tyinfo").textContent = NA; $("tysrc").textContent = ""; return; }
-  const list = sec.data.list;
+  const all = sec.data.list;
+  const list = all.filter(c => ageMin(c.past.at(-1).time) <= 24*60);   // 舊颱風的資料會一直留在來源
   $("tysrc").textContent = `熱帶氣旋路徑 W-C0034-005，抓取 ${stamp(sec.fetched)}`;
-  if (!list.length) { $("tyinfo").textContent = "資料中目前沒有熱帶氣旋"; return; }
+  if (!list.length) {
+    const c = all.at(-1);
+    $("tyinfo").textContent = "開放資料 24 小時內沒有熱帶氣旋定位" + (c ? `（最近一筆：${c.name} ${stamp(c.past.at(-1).time)}）` : "");
+    return;
+  }
   $("tyinfo").innerHTML = list.map(c => {
     const n = c.past.at(-1);
     return `<div class="row"><span><b>${esc(c.name)}</b><br><small>${stamp(n.time)}・距竹東 ${Math.round(distKm([n.lat,n.lon], HOME))} km</small></span>
