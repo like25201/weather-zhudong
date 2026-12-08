@@ -6,6 +6,11 @@ on:
         description: 發一則 LINE 測試訊息
         type: boolean
         default: false
+      morning:
+        description: 早報（auto=照排程、preview=只產圖、send=立刻傳 LINE）
+        type: choice
+        options: [auto, preview, send]
+        default: auto
   schedule:
     - cron: "17,47 * * * *" # 備援
   push:
@@ -20,7 +25,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
@@ -62,6 +67,31 @@ jobs:
             notify-state.json
             accuracy.json
           key: notify-state-${{ github.run_id }}-${{ github.run_attempt }}
+      # 早報：放在下雨通知之後；任何一步失敗都不擋部署
+      - uses: actions/cache/restore@v6
+        with:
+          path: morning
+          key: morning-${{ github.run_id }}
+          restore-keys: morning-
+        continue-on-error: true
+      - id: mneed
+        run: python scripts/morning.py need site/data morning >> "$GITHUB_OUTPUT"
+        continue-on-error: true
+        env:
+          MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
+      - name: 安裝畫圖工具
+        if: steps.mneed.outputs.need == 'true' && steps.fetch.outcome == 'success'
+        run: pip install -q pillow && sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: 早報產圖
+        if: steps.fetch.outcome == 'success'
+        run: python scripts/morning.py build site/data morning
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
       - name: 觀測與預報抓取失敗時不部署（保留上一版）
         if: steps.fetch.outcome != 'success'
         run: exit 1
@@ -77,3 +107,18 @@ jobs:
       - id: deploy_retry
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v5
+      - name: 早報傳 LINE（發布成功後）
+        if: steps.deploy.outcome == 'success' || steps.deploy_retry.outcome == 'success'
+        run: python scripts/morning.py push morning
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          SITE_URL: https://like25201.github.io/weather-zhudong/
+          MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('morning/state.json') != ''
+        with:
+          path: morning
+          key: morning-${{ github.run_id }}-${{ github.run_attempt }}

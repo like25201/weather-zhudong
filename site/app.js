@@ -51,7 +51,7 @@ async function load() {
 }
 
 function render() {
-  for (const f of [renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNow, renderHourly, renderWeek, renderObs]) {
+  for (const f of [renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNow, renderHourly, renderWeek, renderObs, renderMorning]) {
     try { f(); } catch (e) { $("diag").hidden = false; $("diag").textContent += `\n畫面錯誤 ${f.name}：${e.message}`; console.error(e); }
   }
 }
@@ -368,6 +368,15 @@ function renderMaps() {
   const m = list[state.qpf], src = `data/${m.file}?t=${Date.parse(sec.fetched)}`;
   $("qbox").innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(m.label)}定量降水預報圖"></a>`;
   $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}有效時段以圖上標示為準。點圖可放大。${list.length < 4 ? `另有 ${4 - list.length} 段無資料。` : ""}`;
+}
+
+/* ---------- 天氣早報（只顯示今天的） ---------- */
+async function renderMorning() {
+  let m = null;
+  try { const r = await fetch(`data/morning.json?t=${Date.now()}`, {cache:"no-store"}); if (r.ok) m = await r.json(); } catch {}
+  const ok = m && m.date === parts(new Date().toISOString()).day && /^morning-[0-9-]+\.jpg$/.test(m.file);
+  $("morning").hidden = !ok;
+  if (ok) $("morning").innerHTML = `<a href="data/${m.file}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m.file}" alt="今日天氣早報"></a>`;
 }
 
 /* ---------- 分頁 ---------- */
