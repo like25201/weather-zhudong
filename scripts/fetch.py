@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """抓氣象署開放資料，整理成網頁用的小型 JSON。授權碼只讀環境變數 CWA_API_KEY。"""
-import json, math, os, sys, time, urllib.error, urllib.parse, urllib.request
+import json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
 BASE = "https://opendata.cwa.gov.tw/api/v1/rest/datastore/"
@@ -216,6 +216,53 @@ def section(fn):
         return {"ok": False, "fetched": now(), "error": msg, "data": None}
 
 
+FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/"
+# 定量降水預報圖（未來 48 小時，每 12 小時一張）
+QPF_MAPS = [("F-C0035-015", "0–12 小時"), ("F-C0035-017", "12–24 小時"),
+            ("F-C0035-023", "24–36 小時"), ("F-C0035-024", "36–48 小時")]
+IMAGE_TYPES = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"))
+
+
+def download(url, timeout=15):
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.read()
+    except Exception as e:               # 不可印出 url（含授權碼）
+        raise RuntimeError(f"下載失敗 {getattr(e, 'code', type(e).__name__)}")
+
+
+def qpf_maps(key, outdir, get=download, budget=60, clock=time.monotonic):
+    """下載預報圖到 outdir/qpf/。單張失敗不影響其他張；全部失敗才丟錯。總時間有上限，避免拖住通知。"""
+    start, out, errs = clock(), [], []
+    os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
+    q = urllib.parse.urlencode({"Authorization": key, "downloadType": "WEB", "format": "JSON"})
+    for i, (dataset, label) in enumerate(QPF_MAPS):
+        try:
+            if clock() - start > budget:
+                raise RuntimeError("超過時間上限")
+            meta = get(FILEAPI + dataset + "?" + q).decode("utf-8-sig", "replace")
+            m = re.search(r'(?:ProductURL|uri)["\']?\s*[>:]\s*["\']?(https?:[^"\'<\s]+)', meta, re.I)
+            if not m:
+                raise ValueError("找不到圖檔網址")
+            # 只印時間欄位（公開資訊），用來確認實際格式
+            print(dataset, "時間欄位", re.findall(r'["<](\w*(?:Time|Date|sent)\w*)["]?\s*[>:]\s*["]?(\d{4}-\d\d-\d\d[T ][\d:+.\-Z]+)', meta, re.I)[:8])
+            body = get(m.group(1).replace("\\/", "/"))
+            ext = next((x for magic, x in IMAGE_TYPES if body.startswith(magic)), None)
+            if not ext:
+                raise ValueError("下載到的不是圖片")
+            name = f"qpf/{i}.{ext}"
+            with open(os.path.join(outdir, name), "wb") as f:
+                f.write(body)
+            t = re.search(r'(?:IssueTime|DateTime|StartTime|sent)["\']?\s*[>:]\s*["\']?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\+\d\d:\d\d)?)', meta, re.I)
+            out.append({"label": label, "file": name, "issued": t.group(1) if t else None})
+        except Exception as e:
+            errs.append(f"{label} {e}")
+            print(f"預報圖 {dataset} 失敗：{e}")
+    if not out:
+        raise RuntimeError("；".join(errs))
+    return out
+
+
 def build(fetch):
     """fetch(dataset, params) → records。分段處理，一段失敗不影響其他段。"""
     def stations():
@@ -252,6 +299,8 @@ def main(outdir="site/data"):
     files = build(lambda ds, p: get(ds, key, p))
     os.makedirs(outdir, exist_ok=True)
     ok = total = 0
+    if any(v["ok"] for p in files.values() for v in p.values() if isinstance(v, dict)):
+        files["typhoon.json"]["maps"] = section(lambda: qpf_maps(key, outdir))
     for name, payload in files.items():
         for sec, v in payload.items():
             if isinstance(v, dict):

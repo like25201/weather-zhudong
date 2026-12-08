@@ -34,7 +34,7 @@ async function load() {
     const r = await fetch(`data/accuracy.json?t=${Date.now()}`, {cache:"no-store"});
     state.acc = r.ok ? await r.json() : null;
   } catch { state.acc = null; }
-  const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ["颱風", state.ty?.typhoon]];
+  const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ["颱風", state.ty?.typhoon], ["降雨預報圖", state.ty?.maps]];
   for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
   const last = state.rain?.frames?.ok ? state.rain.frames.data.frames.at(-1) : null;
   if (last && ageMin(last.time) > 40) problems.push(`雷達回放圖停在 ${stamp(last.time)}，氣象署來源可能停更。`);
@@ -51,7 +51,7 @@ async function load() {
 }
 
 function render() {
-  for (const f of [renderAccuracy, renderTyphoon, renderRainLine, renderRadar, renderNow, renderHourly, renderWeek, renderObs]) {
+  for (const f of [renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNow, renderHourly, renderWeek, renderObs]) {
     try { f(); } catch (e) { $("diag").hidden = false; $("diag").textContent += `\n畫面錯誤 ${f.name}：${e.message}`; console.error(e); }
   }
 }
@@ -354,6 +354,20 @@ function renderTyphoon() {
     }
     L.circleMarker(ll(now), {radius:7, color:"#fff", weight:2, fillColor:"#C62828", fillOpacity:1}).bindPopup(`${esc(c.name)} ${stamp(now.time)}`).addTo(tyLayer);
   }
+}
+
+/* ---------- 降雨預報圖 ---------- */
+function renderMaps() {
+  const sec = state.ty?.maps;
+  // 抓取超過 3 小時，或圖資時間超過 24 小時，都不顯示
+  const list = sec?.ok && ageMin(sec.fetched) <= 180 ? sec.data.filter(m => !(m.issued && ageMin(m.issued) > 24*60)) : [];
+  $("qchips").innerHTML = "";
+  if (!list.length) { $("qbox").textContent = NA; $("qsrc").textContent = ""; return; }
+  state.qpf = Math.min(state.qpf || 0, list.length - 1);
+  chips("qchips", Object.fromEntries(list.map((m,i) => [String(i), esc(m.label)])), String(state.qpf), k => { state.qpf = +k; renderMaps(); });
+  const m = list[state.qpf], src = `data/${m.file}?t=${Date.parse(sec.fetched)}`;
+  $("qbox").innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(m.label)}定量降水預報圖"></a>`;
+  $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}有效時段以圖上標示為準。點圖可放大。${list.length < 4 ? `另有 ${4 - list.length} 段無資料。` : ""}`;
 }
 
 /* ---------- 分頁 ---------- */

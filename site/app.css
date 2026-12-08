@@ -39,3 +39,5 @@ nav button.on{background:var(--sel);color:var(--blue)}
 .player input{flex:1;min-width:0;accent-color:var(--blue)}
 .player b{font:700 13px "JetBrains Mono",monospace;white-space:nowrap}
 a.pill{display:inline-block;text-decoration:none;color:var(--blue)}
+
+.qpfimg{display:block;width:100%;height:auto;border-radius:12px;border:1px solid #D9E1EF}
