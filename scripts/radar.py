@@ -88,6 +88,23 @@ def log_times(label, text):
     return text
 
 
+def redact(text, key):
+    """公開的執行紀錄不能出現授權碼。"""
+    return re.sub(r"CWA-[0-9A-Za-z\-]+|(?<=Authorization=)[^&\"'<\s]+", "***", text.replace(key, "***"))
+
+
+def probe_history(dataset, key):
+    """暫時診斷：看短期歷史資料 API 的回傳格式與最新時間。"""
+    q = urllib.parse.urlencode({"Authorization": key, "format": "JSON"})
+    try:
+        t = download(f"https://opendata.cwa.gov.tw/historyapi/v1/getMetadata/{dataset}?{q}").decode("utf-8-sig", "replace")
+        t = redact(t, key)
+        print(dataset, "歷史API 長度", len(t), "開頭", " ".join(t[:700].split()))
+        print(dataset, "歷史API 結尾", " ".join(t[-500:].split()))
+    except Exception as e:
+        print(dataset, "歷史API 失敗", e)
+
+
 def radar_section(text, now):
     g = parse_grid(text)
     if age_min(g["time"], now) > STALE_MIN:
@@ -191,6 +208,9 @@ def main(outdir="site/data", state_path="notify-state.json"):
         print("準確度紀錄失敗", type(e).__name__)
     frames = fetch.section(lambda: frame_section(file_text("O-A0058-006", key), outdir,
                                                  previous_frames(os.environ.get("SITE_URL"))))
+    if not (radar["ok"] and qpf["ok"]):
+        for ds in ("O-A0059-001", "F-B0046-001"):
+            probe_history(ds, key)
     for n, s in (("回波格點", radar), ("1小時預報", qpf), ("回放圖", frames)):
         print(n, "OK" if s["ok"] else "失敗 " + s["error"])
     os.makedirs(outdir, exist_ok=True)
