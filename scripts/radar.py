@@ -81,6 +81,13 @@ def age_min(iso, now):
     return (now - datetime.fromisoformat(iso)).total_seconds() / 60
 
 
+def log_times(label, text):
+    """診斷用：只印檔頭的時間欄位（公開氣象資訊，不含授權碼）。"""
+    found = re.findall(r'["<](\w*(?:Time|Date|sent)\w*)["]?\s*[>:]\s*["]?(\d{4}-\d\d-\d\d[T ][\d:+.\-Z]+)', text, re.I)
+    print(label, "時間欄位", found[:12])
+    return text
+
+
 def radar_section(text, now):
     g = parse_grid(text)
     if age_min(g["time"], now) > STALE_MIN:
@@ -174,8 +181,8 @@ def main(outdir="site/data", state_path="notify-state.json"):
     if not key:
         sys.exit("缺少環境變數 CWA_API_KEY")
     now = datetime.now(fetch.TPE)
-    radar = fetch.section(lambda: radar_section(file_text("O-A0059-001", key), now))
-    qpf = fetch.section(lambda: qpf_section(file_text("F-B0046-001", key), now))
+    radar = fetch.section(lambda: radar_section(log_times("回波格點", file_text("O-A0059-001", key)), now))
+    qpf = fetch.section(lambda: qpf_section(log_times("1小時預報", file_text("F-B0046-001", key)), now))
     alert = run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
     try:
         accuracy.run(outdir, os.path.join(os.path.dirname(state_path), "accuracy.json"),
