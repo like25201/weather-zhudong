@@ -2,7 +2,7 @@
 """天氣早報：五區彙整、產圖、LINE 推圖。
 用法: morning.py need|build <輸出目錄> <狀態目錄>   或   morning.py push <狀態目錄>
 環境變數 MORNING_MODE: auto（排程）/ preview（只產圖）/ send（立刻產圖並傳送）"""
-import json, os, re, shutil, sys, urllib.error, urllib.parse, urllib.request, uuid
+import json, math, os, re, shutil, sys, urllib.error, urllib.parse, urllib.request, uuid
 from datetime import datetime, time as clock
 
 import fetch
@@ -88,70 +88,135 @@ def font(size, weight="Regular"):
     return ImageFont.truetype(f"/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc", size, index=3)
 
 
+INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
+# 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
+SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP = 1.37, (0.27, 0.36, 0.67, 0.81), (0.784, 0.0, 1.0, 0.115)
+RAIN_RATIO, RAIN_CROP = 0.83, (0.295, 0.12, 0.90, 0.955)
+# 氣象署原圖上要蓋掉的部分（比例）：離島小框、數字色階、單位字樣
+RAIN_BLANK = [(0.0, 0.11, 0.41, 0.45), (0.835, 0.45, 1.0, 0.945), (0.74, 0.935, 1.0, 0.975)]
+# 色階由弱到強（沿用氣象署用色），文字標在對應色塊旁
+SCALE = ["#C2C2C2", "#9BFFFF", "#00CFFF", "#0198FF", "#0165FF", "#309901", "#32FF00", "#F8FF00", "#FFCB00",
+         "#FF9A00", "#FA0300", "#CC0003", "#A00000", "#98009A", "#C304CC", "#F805F3", "#FECBFF"]
+WORDS = [("微", 1), ("少", 4), ("中", 8), ("多", 11), ("強", 15)]
+
+
 def icon(d, x, y, k):
-    """原創簡易圖示，(x, y) 為中心。"""
+    """原創線條圖示，(x, y) 為中心。"""
     if k is None:
         return
-    if k in ("sun", "suncloud", "sunrain"):
-        sx, sy = (x, y) if k == "sun" else (x - 28, y - 30)
-        d.ellipse([sx - 34, sy - 34, sx + 34, sy + 34], fill="#F5B83D")
+    if k != "cloud" and k != "rain":
+        sx, sy, rad = (x, y, 40) if k == "sun" else (x - 22, y - 30, 32)
+        for i in range(12):
+            a = math.radians(i * 30)
+            d.line([sx + math.cos(a) * (rad + 8), sy + math.sin(a) * (rad + 8),
+                    sx + math.cos(a) * (rad + 20), sy + math.sin(a) * (rad + 20)], fill=OUT, width=4)
+        d.ellipse([sx - rad, sy - rad, sx + rad, sy + rad], fill="#F7C46C", outline=OUT, width=5)
     if k == "sun":
         return
-    c = "#8FA3C4"
-    d.ellipse([x - 62, y - 16, x - 6, y + 36], fill=c)
-    d.ellipse([x - 32, y - 44, x + 36, y + 34], fill=c)
-    d.ellipse([x + 8, y - 18, x + 64, y + 36], fill=c)
-    d.rounded_rectangle([x - 52, y + 8, x + 54, y + 36], 14, fill=c)
+    shapes = [(x - 70, y - 14, x - 6, y + 42), (x - 36, y - 46, x + 38, y + 30), (x + 6, y - 20, x + 72, y + 42), (x - 40, y, x + 40, y + 42)]
+    for grow, color in ((0, OUT), (-6, "#FFFFFF")):
+        for x0, y0, x1, y1 in shapes:
+            d.ellipse([x0 - grow, y0 - grow, x1 + grow, y1 + grow], fill=color)
     if k in ("rain", "sunrain"):
-        for dx in (-34, -2, 30):
-            d.line([x + dx + 8, y + 50, x + dx - 2, y + 76], fill=TEAL, width=8)
+        for dx in (-33, -11, 11, 33):
+            d.line([x + dx + 6, y + 56, x + dx - 4, y + 88], fill=OUT, width=5)
+            d.line([x + dx - 7, y + 97, x + dx - 8, y + 101], fill=BAR, width=6)
 
 
-def paste_fit(img, d, box, path, label):
-    d.rounded_rectangle(box, 22, fill=CARD, outline=LINE, width=2)
-    x0, y0, x1, y1 = box
-    d.text((x0 + 22, y0 + 14), label, font=font(32, "Bold"), fill=BLUE)
+def clean_rain(m):
+    """海面淡藍改白、蓋掉小框與原色階。降雨顏色不動。"""
+    from PIL import ImageChops, ImageDraw, Image
+    w, h = m.size
+    sea = m.getpixel((int(w * 0.5), int(h * 0.14)))
+    diff = ImageChops.difference(m, Image.new("RGB", m.size, sea)).split()
+    near = ImageChops.lighter(ImageChops.lighter(diff[0], diff[1]), diff[2]).point(lambda v: 255 if v <= 10 else 0)
+    if min(sea) > 215:                    # 取樣點確實是淡色底才替換
+        m.paste((255, 255, 255), mask=near)
+    d = ImageDraw.Draw(m)
+    for x0, y0, x1, y1 in RAIN_BLANK:
+        d.rectangle([int(w * x0), int(h * y0), int(w * x1), int(h * y1)], fill="#FFFFFF")
+    return m
+
+
+def legend(d, x, bottom):
+    step = 17
+    for i, c in enumerate(SCALE):
+        d.rectangle([x, bottom - (i + 1) * step, x + 18, bottom - i * step], fill=c)
+    for word, i in WORDS:
+        d.text((x + 38, bottom - i * step - step / 2), word, font=font(28), fill=INK2, anchor="mm")
+
+
+def fit(img, path, box, ratio, crop, stamp=None, clean=None):
+    """裁切後等比放進 box。"""
     from PIL import Image
-    inner = (x1 - x0 - 24, y1 - y0 - 80)
-    if path:
-        m = Image.open(path).convert("RGB")
-        m.thumbnail(inner)
-        img.paste(m, (x0 + 12 + (inner[0] - m.width) // 2, y0 + 68 + (inner[1] - m.height) // 2))
-    else:
-        d.text(((x0 + x1) // 2, (y0 + y1) // 2), "暫無圖資", font=font(30), fill=SUB, anchor="mm", align="center")
+    m = Image.open(path).convert("RGB")
+    w, h = m.size
+    ok = abs(w / h - ratio) < 0.06
+    if ok and clean:
+        m = clean(m)
+    part = m.crop((int(w * crop[0]), int(h * crop[1]), int(w * crop[2]), int(h * crop[3]))) if ok else m
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    k = min(bw / part.width, bh / part.height)
+    part = part.resize((round(part.width * k), round(part.height * k)), Image.LANCZOS)
+    x, y = box[0] + (bw - part.width) // 2, box[1] + (bh - part.height) // 2
+    img.paste(part, (x, y))
+    if ok and stamp:                      # 保留原圖右上角的單位與時間標籤
+        t = m.crop((int(w * stamp[0]), int(h * stamp[1]), int(w * stamp[2]), int(h * stamp[3])))
+        t = t.resize((220, round(220 * t.height / t.width)), Image.LANCZOS)
+        img.paste(t, (box[2] - t.width, box[1]))
+
+
+def _ratio(path):
+    from PIL import Image
+    with Image.open(path) as m:
+        return m.width / m.height
+
+
+def pill(d, x, y, text):
+    f = font(34, "Bold")
+    w = d.textlength(text, font=f) + 44
+    d.rounded_rectangle([x, y, x + w, y + 58], 24, fill=PILL)
+    d.text((x + w / 2, y + 29), text, font=f, fill="#FFFFFF", anchor="mm")
 
 
 def render(path, now, regs, note, surface=None, rainmap=None):
     from PIL import Image, ImageDraw
-    img = Image.new("RGB", (1080, 1440), BG)
+    img = Image.new("RGB", (1080, 1300), PANEL)
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([24, 24, 1056, 140], 26, fill=BLUE)
-    d.text((540, 82), f"{now:%m/%d}（{'一二三四五六日'[now.weekday()]}） 竹東天氣早報", font=font(54, "Bold"), fill="#FFFFFF", anchor="mm")
-    paste_fit(img, d, (24, 164, 528, 804), surface, "地面天氣圖")
-    paste_fit(img, d, (552, 164, 1056, 804), rainmap, "今日雨量預報")
-    d.rounded_rectangle([24, 828, 1056, 1364], 26, fill=CARD, outline=LINE, width=2)
-    w = 1032 / 5
+    d.rectangle([0, 0, 1080, 84], fill=HEAD)
+    d.text((540, 42), f"{now:%Y-%m-%d}({'一二三四五六日'[now.weekday()]}) 天氣早報", font=font(42, "Bold"), fill="#FFFFFF", anchor="mm")
+    d.rectangle([0, 84, 744, 694], fill="#D5D9DC")
+    d.rectangle([746, 84, 1080, 694], fill="#FFFFFF")
+    for path_, box, args, label, at in ((surface, (0, 84, 744, 694), (SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP), "地面天氣圖", (14, 98)),
+                                        (rainmap, (748, 168, 1068, 690), (RAIN_RATIO, RAIN_CROP, None, clean_rain), "今日雨量預報", (768, 98))):
+        if path_:
+            fit(img, path_, box, *args)
+        else:
+            d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
+        pill(d, *at, label)
+        if path_ == rainmap and path_ and abs(_ratio(path_) - RAIN_RATIO) < 0.06:
+            legend(d, 1010, 680)
+    w = 1080 / 5
     for i, r in enumerate(regs):
-        x = int(24 + w * i + w / 2)
-        if i:
-            d.line([x - w / 2, 852, x - w / 2, 1340], fill=LINE, width=2)
-        d.text((x, 872), r["name"], font=font(40, "Bold"), fill=INK, anchor="mm")
-        icon(d, x, 962, kind(r))
-        base = 1178
+        x = int(w * i + w / 2)
+        d.text((x, 748), r["name"], font=font(52), fill=INK2, anchor="mm")
+        icon(d, x, 866, kind(r))
+        base = 1080
         for j, (p, tag) in enumerate(zip(r["pops"], "早中晚")):
-            bx = x - 60 + j * 60
-            h = 0 if p is None else int(p * 0.9)
+            bx = x - 54 + j * 54
+            h = 0 if p is None else int(p * 0.85)
             if h:
-                d.rounded_rectangle([bx - 20, base - h, bx + 20, base], 6, fill=TEAL if p < 60 else BLUE)
-            d.text((bx, base - h - 18), "–" if p is None else f"{p}", font=font(24), fill=SUB, anchor="mm")
-            d.line([bx - 26, base, bx + 26, base], fill=LINE, width=3)
-            d.text((bx, base + 24), tag, font=font(26), fill=SUB, anchor="mm")
-        d.text((x, 1254), phrase(r), font=font(34, "Bold"), fill=INK, anchor="mm")
-        temp = "–" if r["lo"] is None else f"{r['lo']}–{r['hi']}°"
-        d.text((x, 1312), temp, font=font(40, "Bold"), fill=BLUE, anchor="mm")
-    d.text((540, 1388), "長條為降雨機率（%）。各區為所含縣市平均。資料：中央氣象署", font=font(24), fill=SUB, anchor="mm")
-    d.text((540, 1420), note, font=font(24), fill=SUB, anchor="mm")
-    img.save(path, "JPEG", quality=85, optimize=True)   # LINE 預覽圖上限 1 MB
+                d.rectangle([bx - 22, base - h, bx + 22, base], fill=BAR)
+            d.text((bx, base - h - 16), "–" if p is None else f"{p}", font=font(22), fill=GRAY, anchor="mm")
+            d.ellipse([bx - 20, base + 10, bx + 20, base + 50], fill=RED)
+            d.text((bx, base + 29), tag, font=font(25, "Bold"), fill="#FFFFFF", anchor="mm")
+        d.line([x - 82, base + 2, x + 82, base + 2], fill="#A9AFB3", width=3)
+        d.text((x, 1164), phrase(r), font=font(40), fill=INK2, anchor="mm")
+        temp = "–" if r["lo"] is None else f"{r['lo']}-{r['hi']}°"
+        d.text((x, 1218), temp, font=font(42), fill=INK2, anchor="mm")
+    d.line([20, 1252, 1060, 1252], fill="#B9BEC2", width=2)
+    d.text((540, 1276), f"降雨機率%・各區為縣市平均・資料：中央氣象署・{note}", font=font(20), fill=GRAY, anchor="mm")
+    img.save(path, "JPEG", quality=88, optimize=True)   # LINE 預覽圖上限 1 MB
 
 
 def load(path, default=None):
