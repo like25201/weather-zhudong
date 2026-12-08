@@ -34,7 +34,7 @@ class R(unittest.TestCase):
         self.assertEqual((near["town_mm"], near["max_mm"], far["max_mm"]), (0, 9, 0))
 
     def test_missing_and_stale_are_not_dry(self):
-        self.assertFalse(fetch.section(lambda: radar.qpf_section(grid(-99), NOW))["ok"])
+        self.assertFalse(fetch.section(lambda: radar.qpf_section(grid(-999), NOW))["ok"])
         self.assertFalse(fetch.section(lambda: radar.radar_section(grid(), NOW + timedelta(hours=1)))["ok"])
         self.assertFalse(fetch.section(lambda: radar.radar_section("{}", NOW))["ok"])
 
@@ -43,11 +43,17 @@ class R(unittest.TestCase):
         self.assertEqual(radar.radar_section(grid(-99), NOW)["max_dbz"], 0.0)
         self.assertEqual(radar.radar_section(grid(-999, spot=(24.736, 121.090, 35)), NOW)["max_dbz"], 35)
 
-    def test_diag_kept_when_section_fails(self):
+    def test_diag_counts_raw_values(self):
         d = {}
-        self.assertFalse(fetch.section(lambda: radar.qpf_section(grid(-99), NOW, d))["ok"])
+        self.assertTrue(fetch.section(lambda: radar.qpf_section(grid(-99), NOW, d))["ok"])
         self.assertGreater(d["qpf"]["area"]["m99"], 300)
         self.assertEqual(d["qpf"]["area"]["zero"], 0)
+
+    def test_qpf_minus99_is_dry(self):
+        q = radar.qpf_section(grid(-99), NOW)
+        self.assertEqual((q["town_mm"], q["max_mm"], q["cells"]), (0, 0, []))
+        q = radar.qpf_section(grid(-99, spot=(24.736, 121.090, 6)), NOW)
+        self.assertEqual((q["town_mm"], q["max_mm"]), (6, 6))
 
     def test_notify_flow(self):
         wet = {"ok": True, "data": {"max_dbz": 45}}

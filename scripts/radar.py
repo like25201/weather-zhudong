@@ -120,6 +120,8 @@ def qpf_section(text, now, diag=None):
     diagnose(g, diag, "qpf")
     if age_min(g["time"], now) > STALE_MIN:
         raise ValueError(f"預報資料過舊（{g['time']}）")
+    # -99 視為沒雨（2026-12-09 晴天實測：20 公里內全是 -99、沒有任何 0；推定）。-999 等仍算缺值
+    g["v"] = [0.0 if v == -99 else v for v in g["v"]]
     town, area = grid_max(g, TOWN_KM), grid_max(g, RADIUS_KM)
     if town is None or area is None:
         raise ValueError("竹東周邊格點多為缺值")
