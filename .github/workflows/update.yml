@@ -30,7 +30,9 @@ jobs:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
       - uses: actions/cache/restore@v6
         with:
-          path: notify-state.json
+          path: |
+            notify-state.json
+            accuracy.json
           key: notify-state-${{ github.run_id }}
           restore-keys: notify-state-
       - run: python scripts/radar.py site/data notify-state.json
@@ -42,7 +44,9 @@ jobs:
       - uses: actions/cache/save@v6
         if: always() && hashFiles('notify-state.json') != ''
         with:
-          path: notify-state.json
+          path: |
+            notify-state.json
+            accuracy.json
           key: notify-state-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-pages-artifact@v5
         with:

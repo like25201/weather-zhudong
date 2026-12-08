@@ -4,6 +4,7 @@
 import json, math, os, re, sys, urllib.parse, urllib.request
 from datetime import datetime
 
+import accuracy
 import fetch
 import notify
 
@@ -155,14 +156,17 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push):
         state = None
     go, state = notify.decide(state, now, dbz, mm)
     token, user = env.get("LINE_TOKEN", "").strip(), env.get("LINE_USER_ID", "").strip()
+    pushed = False
     if go and token and user:
         if push(token, user, notify.message(now, dbz, mm), state["retry_key"]):
             state = notify.sent(state)
+            pushed = True
             print("已推播")
     elif go:
         print("符合通知條件，但 LINE secrets 未設定")
     with open(state_path, "w", encoding="utf-8") as f:
         json.dump(state, f)
+    return {"key": accuracy.key_of(state["retry_key"]), "dbz": dbz, "mm": mm, "pushed": pushed} if go else None
 
 
 def main(outdir="site/data", state_path="notify-state.json"):
@@ -172,7 +176,12 @@ def main(outdir="site/data", state_path="notify-state.json"):
     now = datetime.now(fetch.TPE)
     radar = fetch.section(lambda: radar_section(file_text("O-A0059-001", key), now))
     qpf = fetch.section(lambda: qpf_section(file_text("F-B0046-001", key), now))
-    run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
+    alert = run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
+    try:
+        accuracy.run(outdir, os.path.join(os.path.dirname(state_path), "accuracy.json"),
+                     os.environ.get("SITE_URL"), now, alert)
+    except Exception as e:               # 紀錄失敗不能擋住通知與部署
+        print("準確度紀錄失敗", type(e).__name__)
     frames = fetch.section(lambda: frame_section(file_text("O-A0058-006", key), outdir,
                                                  previous_frames(os.environ.get("SITE_URL"))))
     for n, s in (("回波格點", radar), ("1小時預報", qpf), ("回放圖", frames)):

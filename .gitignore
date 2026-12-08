@@ -2,3 +2,4 @@ site/data/
 __pycache__/
 .env
 notify-state.json
+accuracy.json

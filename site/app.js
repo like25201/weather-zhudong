@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const NA = "無資料";
 const HOME = [24.736, 121.090];
-const state = {obs:null, fc:null, rain:null, ty:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind"};
+const state = {obs:null, fc:null, rain:null, ty:null, acc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind"};
 
 /* ---------- 時間（一律台灣時間） ---------- */
 const parts = iso => {
@@ -30,6 +30,10 @@ async function load() {
     } catch (e) { problems.push(`讀不到 ${name}（${e.message}）`); return null; }
   };
   [state.obs, state.fc, state.rain, state.ty] = await Promise.all([get("obs.json"), get("forecast.json"), get("rain.json"), get("typhoon.json")]);
+  try {                       // 還沒有紀錄時不算錯誤
+    const r = await fetch(`data/accuracy.json?t=${Date.now()}`, {cache:"no-store"});
+    state.acc = r.ok ? await r.json() : null;
+  } catch { state.acc = null; }
   const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ["颱風", state.ty?.typhoon]];
   for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
   const built = state.obs?.built || state.fc?.built;
@@ -40,7 +44,7 @@ async function load() {
 }
 
 function render() {
-  for (const f of [renderTyphoon, renderRainLine, renderRadar, renderNow, renderHourly, renderWeek, renderObs]) {
+  for (const f of [renderAccuracy, renderTyphoon, renderRainLine, renderRadar, renderNow, renderHourly, renderWeek, renderObs]) {
     try { f(); } catch (e) { $("diag").hidden = false; $("diag").textContent += `\n畫面錯誤 ${f.name}：${e.message}`; console.error(e); }
   }
 }
@@ -294,6 +298,17 @@ $("play").onclick = () => {
   $("play").textContent = "暫停";
   timer = setInterval(() => { state.frame = (state.frame+1) % frames().length; $("slider").value = state.frame; showFrame(); }, 600);
 };
+
+/* ---------- 通知準確度 ---------- */
+function renderAccuracy() {
+  const a = state.acc;
+  if (!a || (!a.station && !a.alerts.length)) { $("acc").textContent = NA; $("asrc").textContent = ""; return; }
+  const n = r => a.alerts.filter(x => x.result === r).length;
+  const rows = [["通知後 1 小時內有下", n("hit")], ["通知了但沒下（誤報）", n("false")], ["沒提前通知就下了（漏報）", a.misses.length],
+    ["通知前雨量站已有雨", n("raining")], ["缺資料無法判定", n("unknown")], ["等待結果", n(null)]];
+  $("acc").innerHTML = rows.map(([k,v]) => `<div class="row"><span>${k}</span><span>${v} 次</span></div>`).join("");
+  $("asrc").textContent = `自 ${stamp(a.since)} 起，最多保留 90 天。對照雨量站：${a.station || NA}，最後讀到 ${a.last_seen ? stamp(a.last_seen) : NA}。含 LINE 未送出時符合條件的紀錄。`;
+}
 
 /* ---------- 颱風 ---------- */
 let tmap, tyLayer;
