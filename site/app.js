@@ -1,0 +1,347 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const NA = "無資料";
+const HOME = [24.736, 121.090];
+const state = {obs:null, fc:null, rain:null, ty:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind"};
+
+/* ---------- 時間（一律台灣時間） ---------- */
+const parts = iso => {
+  const d = new Date(Date.parse(iso) + 8*3600e3);
+  return {md:`${d.getUTCMonth()+1}/${d.getUTCDate()}`, hm:`${String(d.getUTCHours()).padStart(2,"0")}:${String(d.getUTCMinutes()).padStart(2,"0")}`,
+          h:d.getUTCHours(), wd:"日一二三四五六"[d.getUTCDay()], day:d.toISOString().slice(0,10)};
+};
+const stamp = iso => iso ? `${parts(iso).md} ${parts(iso).hm}` : NA;
+const ageMin = iso => (Date.now() - Date.parse(iso)) / 60000;
+
+/* ---------- 數值顯示 ---------- */
+const f1 = v => v == null ? NA : v === "T" ? "雨跡" : (+v).toFixed(1);
+const unit = (v,u) => v == null ? NA : v === "T" ? "雨跡" : `${(+v).toFixed(1)}${u}`;
+const compass = d => d == null ? "" : d === 990 ? "風向不定" : ["北","北北東","東北","東北東","東","東南東","東南","南南東","南","南南西","西南","西南西","西","西北西","西北","北北西"][Math.round(d/22.5)%16] + "風";
+
+/* ---------- 載入 ---------- */
+async function load() {
+  const problems = [];
+  const get = async name => {
+    try {
+      const r = await fetch(`data/${name}?t=${Date.now()}`, {cache:"no-store"});
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } catch (e) { problems.push(`讀不到 ${name}（${e.message}）`); return null; }
+  };
+  [state.obs, state.fc, state.rain, state.ty] = await Promise.all([get("obs.json"), get("forecast.json"), get("rain.json"), get("typhoon.json")]);
+  const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ["颱風", state.ty?.typhoon]];
+  for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
+  const built = state.obs?.built || state.fc?.built;
+  if (built && ageMin(built) > 45) problems.push(`資料已超過 ${Math.floor(ageMin(built))} 分鐘沒更新（最後更新 ${stamp(built)}），排程可能停了。`);
+  $("diag").hidden = !problems.length;
+  $("diag").textContent = problems.join("\n");
+  render();
+}
+
+function render() {
+  for (const f of [renderTyphoon, renderRainLine, renderRadar, renderNow, renderHourly, renderWeek, renderObs]) {
+    try { f(); } catch (e) { $("diag").hidden = false; $("diag").textContent += `\n畫面錯誤 ${f.name}：${e.message}`; console.error(e); }
+  }
+}
+
+/* ---------- 目前天氣 ---------- */
+const fresh = s => s.time && ageMin(s.time) <= 180;
+const stations = () => (state.obs?.weather?.data || []).filter(fresh);
+const rains = () => (state.obs?.rain?.data || []).filter(fresh);
+
+function renderNow() {
+  const near = [...stations()].sort((a,b) => a.km - b.km);
+  const s = near.find(x => x.town === "竹東鎮" && x.temp != null) || near.find(x => x.temp != null && x.km <= 20);
+  const r = [...rains()].sort((a,b) => a.km - b.km).find(x => x.h1 != null && x.km <= 20);
+  if (!s) { $("now").innerHTML = `<div class="big">${NA}</div><div>竹東附近 20 公里內沒有 3 小時內的氣溫觀測</div>`; return; }
+  $("now").innerHTML = `
+    <div>${esc(s.name)}站・距竹東 ${s.km} 公里・觀測 ${stamp(s.time)}</div>
+    <div class="big">${s.temp.toFixed(1)}°</div>
+    <div>${esc(s.wx || "")}</div>
+    <div class="grid">
+      <div><small>濕度</small><b>${s.rh == null ? NA : Math.round(s.rh)+"%"}</b></div>
+      <div><small>風速 m/s</small><b>${f1(s.wind)}</b><small>${compass(s.wdir)}</small></div>
+      <div><small>今日雨量 mm</small><b>${f1(s.today)}</b></div>
+      <div><small>1 小時雨量 mm</small><b>${f1(r?.h1)}</b></div>
+      <div><small>氣壓 hPa</small><b>${f1(s.pres)}</b></div>
+      <div><small>雨量站</small><b>${esc(r?.name || NA)}</b></div>
+    </div>`;
+}
+
+/* ---------- 逐時 ---------- */
+const HOURLY = {
+  temp:{label:"溫度", el:"溫度", key:"Temperature", u:"°"},
+  pop:{label:"降雨機率", el:"3小時降雨機率", key:"ProbabilityOfPrecipitation", u:"%"},
+  rh:{label:"濕度", el:"相對濕度", key:"RelativeHumidity", u:"%"},
+  wind:{label:"風速", el:"風速", key:"WindSpeed", u:""},
+};
+/* 取涵蓋時間 t 的那一筆；點資料要時間相同 */
+function at(rows, t) {
+  const ms = Date.parse(t);
+  return (rows || []).find(r => r.end ? Date.parse(r.t) <= ms && ms < Date.parse(r.end) : Date.parse(r.t) === ms);
+}
+function chips(id, items, current, onPick) {
+  $(id).innerHTML = Object.entries(items).map(([k,v]) => `<button data-k="${k}" class="${k===current?"on":""}">${v}</button>`).join("");
+  $(id).onclick = e => { const k = e.target.dataset?.k; if (k) onPick(k); };
+}
+function renderHourly() {
+  chips("hchips", Object.fromEntries(Object.entries(HOURLY).map(([k,v]) => [k,v.label])), state.hour, k => { state.hour = k; renderHourly(); });
+  const sec = state.fc?.hourly, d = sec?.ok ? sec.data : null;
+  const times = (d?.["溫度"] || []).map(r => r.t).filter(t => Date.parse(t) > Date.now() - 3600e3);
+  if (!times.length) { $("hchart").innerHTML = ""; $("htable").innerHTML = NA; $("hsrc").textContent = ""; return; }
+  const cfg = HOURLY[state.hour];
+  const vals = times.map(t => { const v = at(d[cfg.el], t)?.[cfg.key]; return v == null || isNaN(+v) ? null : +v; });
+  const have = vals.filter(v => v != null), W = 46, H = 120;
+  if (have.length) {
+    const lo = state.hour === "temp" ? Math.min(...have) - 2 : 0;
+    const hi = state.hour === "pop" || state.hour === "rh" ? 100 : Math.max(...have) + 1;
+    const y = v => H - 18 - (v - lo) / (hi - lo || 1) * (H - 40);
+    $("hchart").innerHTML = `<svg width="${times.length*W}" height="${H}" role="img" aria-label="${cfg.label}">` + vals.map((v,i) => {
+      const x = i*W + W/2, p = parts(times[i]);
+      const mark = v == null ? "" : (state.hour === "temp"
+        ? `<circle cx="${x}" cy="${y(v)}" r="4" fill="#1747A6"/>`
+        : `<rect x="${x-9}" y="${y(v)}" width="18" height="${H-18-y(v)}" rx="4" fill="#0891B2"/>`)
+        + `<text x="${x}" y="${y(v)-7}" text-anchor="middle" font-size="11" fill="#142038">${v}${cfg.u}</text>`;
+      return mark + `<text x="${x}" y="${H-3}" text-anchor="middle" font-size="11" fill="#55627D">${p.h}時</text>`;
+    }).join("") + "</svg>";
+  } else $("hchart").innerHTML = NA;
+
+  const row = (label, fn) => `<tr><th>${label}</th>${times.map(t => `<td>${esc(fn(t) ?? "–")}</td>`).join("")}</tr>`;
+  const val = (el, key) => t => at(d[el], t)?.[key];
+  $("htable").innerHTML = "<table>" +
+    row("時間", t => `${parts(t).md} ${parts(t).hm}`) +
+    row("天氣", val("天氣現象","Weather")) +
+    row("氣溫°", val("溫度","Temperature")) +
+    row("體感°", val("體感溫度","ApparentTemperature")) +
+    row("降雨%", val("3小時降雨機率","ProbabilityOfPrecipitation")) +
+    row("濕度%", val("相對濕度","RelativeHumidity")) +
+    row("風向", val("風向","WindDirection")) +
+    row("風速m/s", val("風速","WindSpeed")) + "</table>";
+  $("hsrc").textContent = `竹東鎮鄉鎮預報 F-D0047-009，抓取 ${stamp(sec.fetched)}。降雨機率為每 3 小時一段。`;
+}
+
+/* ---------- 一週 ---------- */
+function renderWeek() {
+  const sec = state.fc?.weekly, d = sec?.ok ? sec.data : null;
+  const periods = (d?.["天氣現象"] || []).filter(r => Date.parse(r.end) > Date.now());
+  if (!periods.length) { $("week").textContent = NA; $("wsrc").textContent = ""; return; }
+  const days = new Map();
+  for (const p of periods) { const k = parts(p.t).day; if (!days.has(k)) days.set(k, []); days.get(k).push(p); }
+  const pick = (el, key, t) => { const v = at(d[el], t)?.[key]; return v == null || isNaN(+v) ? null : +v; };
+  $("week").innerHTML = [...days.values()].map(ps => {
+    const p0 = parts(ps[0].t);
+    const hi = ps.map(p => pick("最高溫度","MaxTemperature",p.t)).filter(v => v != null);
+    const lo = ps.map(p => pick("最低溫度","MinTemperature",p.t)).filter(v => v != null);
+    const lines = ps.map(p => {
+      const h = parts(p.t).h, tag = h >= 6 && h < 18 ? "白天" : "晚上";
+      return `<div>${tag} ${esc(p.Weather ?? NA)}</div>`;
+    }).join("");
+    const pops = ps.map(p => pick("12小時降雨機率","ProbabilityOfPrecipitation",p.t)).map(v => `<div>${v == null ? "–" : v+"%"}</div>`).join("");
+    return `<div class="wk"><div><b>${p0.md}</b><br><small>週${p0.wd}</small></div><div>${lines}</div><div class="n">${pops}</div>
+      <div class="t">${lo.length ? Math.min(...lo) : "–"}～${hi.length ? Math.max(...hi) : "–"}°</div></div>`;
+  }).join("");
+  $("wsrc").textContent = `竹東鎮鄉鎮預報 F-D0047-011，抓取 ${stamp(sec.fetched)}。「–」表示氣象署該時段未提供。`;
+}
+
+/* ---------- 觀測地圖 ---------- */
+const ELEMENTS = {temp:"溫度", wx:"天氣", rain:"雨量", wind:"風", rh:"濕度", pres:"氣壓"};
+const RANGES = {today:"今日", m10:"10分", h1:"1時", h3:"3時", h6:"6時", h12:"12時", h24:"24時"};
+const SCALES = {
+  temp:[[10,"#1747A6","<10°"],[18,"#0891B2","10–18"],[24,"#157347","18–24"],[30,"#E8A33D","24–30"],[Infinity,"#C62828","≥30"]],
+  rain:[[0.01,"#B8C2D6","0"],[2,"#7CC4E8","<2"],[10,"#1747A6","2–10"],[40,"#E8A33D","10–40"],[Infinity,"#C62828","≥40 mm"]],
+  wind:[[3.4,"#B8C2D6","<3.4"],[8,"#0891B2","3.4–8"],[13.9,"#1747A6","8–13.9"],[20.8,"#E8A33D","13.9–20.8"],[Infinity,"#C62828","≥20.8 m/s"]],
+  rh:[[50,"#E8A33D","<50%"],[70,"#0891B2","50–70"],[85,"#1747A6","70–85"],[Infinity,"#142038","≥85"]],
+  pres:[[Infinity,"#1747A6","hPa"]],
+  wx:[[Infinity,"#1747A6","點圓點看天氣"]],
+};
+let map, dots, labels;
+function points() {
+  const el = state.el;
+  if (el === "rain") return rains().filter(s => s[state.range] != null).map(s => ({s, v:s[state.range], text:f1(s[state.range])}));
+  const key = el === "wind" ? state.wind : el;
+  return stations().filter(s => s[key] != null).map(s => ({s, v:s[key],
+    text: el === "wx" ? s.wx : el === "temp" ? s.temp.toFixed(1)+"°" : el === "rh" ? Math.round(s.rh)+"%" : (+s[key]).toFixed(1)}));
+}
+function color(v) {
+  if (state.el === "wx" || state.el === "pres") return "#1747A6";
+  const n = v === "T" ? 0.1 : v;
+  return SCALES[state.el].find(x => n < x[0])[1];
+}
+function drawLabels() {
+  labels.clearLayers();
+  if (map.getZoom() < 11) return;
+  const b = map.getBounds();
+  for (const p of points()) if (b.contains([p.s.lat, p.s.lon]))
+    L.marker([p.s.lat, p.s.lon], {interactive:false, icon:L.divIcon({className:"lbl", html:esc(p.text), iconSize:null, iconAnchor:[-6,6]})}).addTo(labels);
+}
+function renderObs() {
+  chips("echips", ELEMENTS, state.el, k => { state.el = k; renderObs(); });
+  const sub = state.el === "rain" ? [RANGES, "range"] : state.el === "wind" ? [{wind:"平均風", gust:"最大陣風"}, "wind"] : null;
+  $("subchips").hidden = !sub;
+  if (sub) chips("subchips", sub[0], state[sub[1]], k => { state[sub[1]] = k; renderObs(); });
+  $("legend").innerHTML = SCALES[state.el].map(x => `<span><i style="background:${x[1]}"></i>${esc(x[2])}</span>`).join("");
+
+  const pts = points();
+  const list = [...pts].sort((a,b) => a.s.km - b.s.km).slice(0,8);
+  $("near").innerHTML = list.length ? list.map(p => `<div class="row"><span>${esc(p.s.name)} <small>${esc(p.s.town)}・${p.s.km} km・${parts(p.s.time).hm}</small></span><b>${esc(p.text)}</b></div>`).join("") : NA;
+  const sec = state.el === "rain" ? state.obs?.rain : state.obs?.weather;
+  const old = (sec?.data || []).filter(s => !fresh(s)).length;
+  $("osrc").textContent = sec?.ok ? `共 ${pts.length} 站有值，抓取 ${stamp(sec.fetched)}。${old ? `另有 ${old} 站觀測超過 3 小時，未顯示。` : ""}` : "";
+
+  if (!map) return;
+  dots.clearLayers();
+  for (const p of pts)
+    L.circleMarker([p.s.lat, p.s.lon], {radius:6, color:"#fff", weight:1, fillColor:color(p.v), fillOpacity:.95})
+      .bindPopup(`<b>${esc(p.s.name)}</b>（${esc(p.s.county)}${esc(p.s.town)}）<br>${esc(ELEMENTS[state.el])}：${esc(p.text)}<br>觀測 ${stamp(p.s.time)}`)
+      .addTo(dots);
+  drawLabels();
+}
+function initMap() {
+  map = L.map("map", {preferCanvas:true}).setView(HOME, 11);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:17, attribution:"© OpenStreetMap"}).addTo(map);
+  dots = L.layerGroup().addTo(map);
+  labels = L.layerGroup().addTo(map);
+  L.circle(HOME, {radius:20000, color:"#1747A6", weight:1, dashArray:"4 6", fill:false, interactive:false}).addTo(map);
+  map.on("moveend", drawLabels);
+}
+
+/* ---------- 1 小時內會不會下雨 ---------- */
+const usable = (sec, max = 40) => sec?.ok && ageMin(sec.data.time) <= max ? sec.data : null;
+function renderRainLine() {
+  const q = usable(state.rain?.qpf), r = usable(state.rain?.radar);
+  let head = "無法判斷 1 小時內會不會下雨";
+  if (q) head = q.town_mm >= 0.5 ? "1 小時內竹東可能下雨"
+    : q.max_mm >= 0.5 || (r && r.max_dbz >= 30) ? "竹東暫無雨，20 公里內有雨區"
+    : r ? "1 小時內竹東不太會下雨" : "預報無雨，但缺雷達資料";
+  const detail = [
+    q ? `預報：竹東 ${q.town_mm} mm、20 公里內最大 ${q.max_mm} mm（${stamp(q.time)}）` : "1 小時預報：無資料",
+    r ? `回波：20 公里內最大 ${Math.max(0, Math.round(r.max_dbz))} dBZ（${stamp(r.time)}）` : "雷達回波：無資料",
+  ];
+  $("rainline").innerHTML = head + detail.map(d => `<small>${esc(d)}</small>`).join("");
+}
+
+/* ---------- 雷達 ---------- */
+let rmap, echo, qpfLayer, timer;
+const warped = new Map();
+const mercY = lat => Math.log(Math.tan(Math.PI/4 + lat*Math.PI/360));
+/* 圖檔是等經緯度，地圖是麥卡托：逐列重新取樣，避免位置偏差。只取台灣周邊。 */
+function warp(url, bounds) {
+  if (!warped.has(url)) warped.set(url, new Promise((ok, fail) => {
+    const img = new Image();
+    img.onload = () => {
+      const [[s,w],[n,e]] = bounds, S = Math.max(s,21.5), N = Math.min(n,26), W = Math.max(w,119), E = Math.min(e,123);
+      const sx = (W-w)/(e-w)*img.width, sw = (E-W)/(e-w)*img.width;
+      const c = document.createElement("canvas"); c.width = 1200; c.height = 1450;
+      const g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+      for (let y = 0; y < c.height; y++) {
+        const my = mercY(N) - (y+.5)/c.height*(mercY(N)-mercY(S));
+        const lat = (2*Math.atan(Math.exp(my)) - Math.PI/2)*180/Math.PI;
+        g.drawImage(img, sx, Math.floor((n-lat)/(n-s)*img.height), sw, 1, 0, y, c.width, 1);
+      }
+      ok({url:c.toDataURL(), bounds:[[S,W],[N,E]]});
+    };
+    img.onerror = () => { warped.delete(url); fail(new Error("回放圖讀取失敗")); };
+    img.src = url;
+  }));
+  return warped.get(url);
+}
+function initRadar() {
+  rmap = L.map("rmap", {preferCanvas:true}).setView(HOME, 9);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:15, attribution:"© OpenStreetMap・雷達：中央氣象署"}).addTo(rmap);
+  qpfLayer = L.layerGroup().addTo(rmap);
+  L.circle(HOME, {radius:20000, color:"#1747A6", weight:1.5, dashArray:"4 6", fill:false, interactive:false}).addTo(rmap);
+  L.circleMarker(HOME, {radius:5, color:"#fff", weight:2, fillColor:"#1747A6", fillOpacity:1, interactive:false}).addTo(rmap);
+}
+function stopPlay() { clearInterval(timer); timer = null; $("play").textContent = "播放"; }
+const frames = () => state.rain?.frames?.ok ? state.rain.frames.data.frames : [];
+async function showFrame() {
+  const list = frames(), f = list[state.frame];
+  $("ftime").textContent = f ? stamp(f.time) : NA;
+  if (!rmap || !f || state.rmode !== "past") return;
+  try {
+    const o = await warp("data/" + f.file, state.rain.frames.data.bounds);
+    if (state.rmode !== "past" || frames()[state.frame] !== f) return;
+    if (!echo) echo = L.imageOverlay(o.url, o.bounds, {opacity:.75}).addTo(rmap); else echo.setUrl(o.url);
+  } catch (e) { $("rsrc").textContent = e.message; }
+}
+const QPF_COLORS = [[2,"#7CC4E8","0.5–2"],[10,"#1747A6","2–10"],[40,"#E8A33D","10–40"],[Infinity,"#C62828","≥40 mm"]];
+function renderRadar() {
+  chips("rchips", {past:"過去回波", next:"未來 1 小時雨量"}, state.rmode, k => { state.rmode = k; stopPlay(); renderRadar(); });
+  const past = state.rmode === "past", list = frames();
+  $("player").hidden = !past;
+  $("slider").max = Math.max(0, list.length-1);
+  state.frame = Math.min(state.frame, Math.max(0, list.length-1));
+  if (!timer) state.frame = Math.max(0, list.length-1);
+  $("slider").value = state.frame;
+  const q = usable(state.rain?.qpf);
+  $("rlegend").innerHTML = past ? "" : QPF_COLORS.map(x => `<span><i style="background:${x[1]}"></i>${x[2]}</span>`).join("");
+  $("rsrc").textContent = past ? (list.length ? `共 ${list.length} 張，最新 ${stamp(list.at(-1).time)}` : "回放圖：無資料")
+    : q ? `起算 ${stamp(q.time)} 的未來 1 小時累積雨量，只顯示竹東 80 公里內、0.5 mm 以上。${q.cells.length ? "" : "目前沒有雨區。"}` : "1 小時預報：無資料";
+  showFrame();
+  if (!rmap) return;
+  if (echo && (!past || !list.length)) { echo.remove(); echo = null; }
+  qpfLayer.clearLayers();
+  if (!past && q) for (const [lat,lon,mm] of q.cells) {
+    const h = q.res/2;
+    L.rectangle([[lat-h,lon-h],[lat+h,lon+h]], {stroke:false, fillOpacity:.65, fillColor:QPF_COLORS.find(x => mm < x[0])[1], interactive:false}).addTo(qpfLayer);
+  }
+}
+$("slider").oninput = e => { stopPlay(); state.frame = +e.target.value; showFrame(); };
+$("play").onclick = () => {
+  if (timer) return stopPlay();
+  if (!frames().length) return;
+  $("play").textContent = "暫停";
+  timer = setInterval(() => { state.frame = (state.frame+1) % frames().length; $("slider").value = state.frame; showFrame(); }, 600);
+};
+
+/* ---------- 颱風 ---------- */
+let tmap, tyLayer;
+function initTyphoon() {
+  tmap = L.map("tmap", {preferCanvas:true}).setView(HOME, 5);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:12, attribution:"© OpenStreetMap"}).addTo(tmap);
+  L.circleMarker(HOME, {radius:5, color:"#fff", weight:2, fillColor:"#1747A6", fillOpacity:1}).bindPopup("竹東").addTo(tmap);
+  tyLayer = L.layerGroup().addTo(tmap);
+}
+const distKm = (a, b) => L.latLng(a).distanceTo(L.latLng(b)) / 1000;
+function renderTyphoon() {
+  const sec = state.ty?.typhoon;
+  if (tyLayer) tyLayer.clearLayers();
+  if (!sec?.ok || ageMin(sec.fetched) > 180) { $("tyinfo").textContent = NA; $("tysrc").textContent = ""; return; }
+  const list = sec.data.list;
+  $("tysrc").textContent = `熱帶氣旋路徑 W-C0034-005，抓取 ${stamp(sec.fetched)}`;
+  if (!list.length) { $("tyinfo").textContent = "資料中目前沒有熱帶氣旋"; return; }
+  $("tyinfo").innerHTML = list.map(c => {
+    const n = c.past.at(-1);
+    return `<div class="row"><span><b>${esc(c.name)}</b><br><small>${stamp(n.time)}・距竹東 ${Math.round(distKm([n.lat,n.lon], HOME))} km</small></span>
+      <span>風速 ${n.wind ?? "–"} m/s<br><small>氣壓 ${n.pres ?? "–"} hPa</small></span></div>`;
+  }).join("");
+  if (!tyLayer) return;
+  for (const c of list) {
+    const ll = p => [p.lat, p.lon], now = c.past.at(-1);
+    L.polyline(c.past.map(ll), {color:"#142038", weight:2}).addTo(tyLayer);
+    L.polyline([now, ...c.future].map(ll), {color:"#C62828", weight:2, dashArray:"6 6"}).addTo(tyLayer);
+    if (now.r15) L.circle(ll(now), {radius:now.r15*1000, color:"#1747A6", weight:1, fillOpacity:.12}).addTo(tyLayer);
+    for (const p of c.future) {
+      if (p.r70) L.circle(ll(p), {radius:p.r70*1000, color:"#E8A33D", weight:1, fillOpacity:.05, interactive:false}).addTo(tyLayer);
+      L.circleMarker(ll(p), {radius:4, color:"#C62828", fillOpacity:1}).bindPopup(`${esc(c.name)} 預報 ${stamp(p.time)}`).addTo(tyLayer);
+    }
+    L.circleMarker(ll(now), {radius:7, color:"#fff", weight:2, fillColor:"#C62828", fillOpacity:1}).bindPopup(`${esc(c.name)} ${stamp(now.time)}`).addTo(tyLayer);
+  }
+}
+
+/* ---------- 分頁 ---------- */
+document.querySelector("nav").onclick = e => {
+  const tab = e.target.dataset.tab;
+  if (!tab) return;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  for (const id of ["home","radar","obs","typhoon"]) $(id).hidden = id !== tab;
+  if (tab === "obs") { if (!map) initMap(); else map.invalidateSize(); renderObs(); }
+  if (tab === "radar") { if (!rmap) initRadar(); else rmap.invalidateSize(); renderRadar(); }
+  else stopPlay();
+  if (tab === "typhoon") { if (!tmap) initTyphoon(); else tmap.invalidateSize(); renderTyphoon(); }
+  scrollTo(0,0);
+};
+$("reload").onclick = load;
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+load();

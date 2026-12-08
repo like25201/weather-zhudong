@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""快下雨通知：判斷規則＋LINE 推播。金鑰只讀環境變數。"""
+import json, urllib.error, urllib.request, uuid
+from datetime import datetime, timedelta
+
+DBZ_MIN = 30            # 20 公里內最大回波
+MM_MIN = 3.0            # 20 公里內 1 小時預報最大雨量（對應 30 dBZ 的估計值）
+DRY_RESET = timedelta(hours=2)
+DAILY_CAP = 6
+PUSH_URL = "https://api.line.me/v2/bot/message/push"
+
+
+def decide(state, now, dbz, mm):
+    """回傳 (是否要推播, 新狀態)。dbz / mm 為 None 表示抓不到。now 需含 +08:00。
+    推播成功後呼叫 sent()；失敗就存回傳的狀態，下一輪會再試。"""
+    s = {"last_wet": None, "handled": False, "day": None, "count": 0, **(state or {})}
+    today = now.date().isoformat()
+    if s["day"] != today:
+        s["day"], s["count"] = today, 0
+    wet = (dbz is not None and dbz >= DBZ_MIN) or (mm is not None and mm >= MM_MIN)
+    if not wet:
+        return False, s
+    if not s["last_wet"] or now - datetime.fromisoformat(s["last_wet"]) >= DRY_RESET:
+        s["handled"] = False            # 新的一場雨
+        s["retry_key"] = str(uuid.uuid4())
+    s["last_wet"] = now.isoformat(timespec="seconds")
+    if s["handled"]:
+        return False, s
+    if s["count"] >= DAILY_CAP:
+        s["handled"] = True             # 超過上限：這場雨放棄，跨日後不補發
+        return False, s
+    return True, s
+
+
+def sent(state):
+    return {**state, "handled": True, "count": state["count"] + 1}
+
+
+def message(now, dbz, mm):
+    lines = [f"快下雨了｜竹東 20 公里內（{now:%m/%d %H:%M}）"]
+    if dbz is not None and dbz >= DBZ_MIN:
+        lines.append(f"雷達回波最大 {dbz:.0f} dBZ")
+    if mm is not None and mm >= MM_MIN:
+        lines.append(f"1 小時預報最大 {mm:.1f} mm")
+    return "\n".join(lines)
+
+
+def push(token, user_id, text, retry_key, opener=urllib.request.urlopen):
+    """成功回 True。同一場雨重送用同一個 retry_key，LINE 回 409 表示早已受理。錯誤只印狀態碼。"""
+    req = urllib.request.Request(
+        PUSH_URL, method="POST",
+        data=json.dumps({"to": user_id, "messages": [{"type": "text", "text": text}]}).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}",
+                 "X-Line-Retry-Key": retry_key})
+    try:
+        with opener(req, timeout=30) as r:
+            return r.status == 200
+    except urllib.error.HTTPError as e:
+        if e.code == 409:
+            return True
+        print(f"LINE 推播失敗 HTTP {e.code}")
+    except Exception as e:
+        print(f"LINE 推播失敗 {type(e).__name__}")
+    return False

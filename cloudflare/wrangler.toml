@@ -1,0 +1,10 @@
+name = "weather-zhudong-cron"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[vars]
+REPO = "like25201/weather-zhudong"

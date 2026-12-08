@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="robots" content="noindex">
+<title>竹東天氣</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header><h1>竹東天氣</h1><button id="reload" class="pill">重新整理</button></header>
+<div id="diag" class="warn" hidden></div>
+
+<main id="home">
+  <section id="rainline" class="card rainline"></section>
+  <section id="now" class="hero"></section>
+  <section class="card">
+    <h2>逐時預報</h2>
+    <div class="chips" id="hchips"></div>
+    <div class="scroll" id="hchart"></div>
+    <div class="scroll" id="htable"></div>
+    <p class="src" id="hsrc"></p>
+  </section>
+  <section class="card">
+    <h2>一週預報</h2>
+    <div id="week"></div>
+    <p class="src" id="wsrc"></p>
+  </section>
+</main>
+
+<main id="radar" hidden>
+  <div class="chips" id="rchips"></div>
+  <div id="rmap" class="map"></div>
+  <div class="player" id="player">
+    <button id="play" class="pill">播放</button>
+    <input id="slider" type="range" min="0" max="0" value="0" aria-label="時間軸">
+    <b id="ftime"></b>
+  </div>
+  <div id="rlegend" class="legend"></div>
+  <p class="src" id="rsrc"></p>
+  <section class="card"><h2>2–6 小時</h2><a class="pill" href="https://watch.ncdr.nat.gov.tw/watch_page_rain" target="_blank" rel="noopener">開啟 NCDR 落雨小幫手</a></section>
+</main>
+
+<main id="typhoon" hidden>
+  <section class="card"><h2>颱風</h2><div id="tyinfo"></div><p class="src" id="tysrc"></p></section>
+  <div id="tmap" class="map"></div>
+  <p class="src">實線：過去路徑。虛線：預報路徑。藍圈：七級風暴風半徑。橘圈：預報 70% 機率範圍。</p>
+  <section class="card"><h2>降雨預報圖</h2><a class="pill" href="https://www.cwa.gov.tw/V8/C/P/QPF.html" target="_blank" rel="noopener">開啟氣象署定量降水預報</a></section>
+</main>
+
+<main id="obs" hidden>
+  <div class="chips" id="echips"></div>
+  <div class="chips" id="subchips"></div>
+  <div id="map" class="map"></div>
+  <div id="legend" class="legend"></div>
+  <section class="card">
+    <h2>離竹東最近的測站</h2>
+    <div id="near"></div>
+    <p class="src" id="osrc"></p>
+  </section>
+</main>
+
+<p class="foot">資料來源：中央氣象署開放資料</p>
+<nav>
+  <button data-tab="home" class="on">首頁</button>
+  <button data-tab="radar">雷達</button>
+  <button data-tab="obs">觀測</button>
+  <button data-tab="typhoon">颱風降雨</button>
+</nav>
+<script src="vendor/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
