@@ -13,13 +13,13 @@ def now():
     return datetime.now(TPE).isoformat(timespec="seconds")
 
 
-def get(dataset, key, params=None):
+def get(dataset, key, params=None, timeout=60, tries=3):
     q = {"Authorization": key, "format": "JSON", **(params or {})}
     url = BASE + dataset + "?" + urllib.parse.urlencode(q)
     err = "未知錯誤"
-    for attempt in range(3):
+    for attempt in range(tries):
         try:
-            with urllib.request.urlopen(url, timeout=60) as r:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
                 data = json.load(r)
             if str(data.get("success")).lower() != "true":
                 raise ValueError("success 不是 true")
@@ -28,7 +28,8 @@ def get(dataset, key, params=None):
             err = f"HTTP {e.code}"
         except Exception as e:
             err = type(e).__name__
-        time.sleep(3 * (attempt + 1))
+        if attempt + 1 < tries:
+            time.sleep(3 * (attempt + 1))
     raise RuntimeError(err)
 
 

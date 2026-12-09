@@ -42,4 +42,5 @@ a.pill{display:inline-block;text-decoration:none;color:var(--blue)}
 
 .locrow{display:flex;gap:8px;margin-bottom:8px}
 .locrow select{flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 10px}
+@media (max-width:360px){h1{font-size:19px}header .pill{padding:6px 10px}}
 .qpfimg{display:block;width:100%;height:auto;border-radius:12px;border:1px solid #D9E1EF}

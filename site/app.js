@@ -64,6 +64,7 @@ async function load() {
     const r = await fetch(`data/hist/index.json?t=${Date.now()}`, {cache:"no-store"});
     state.hist = r.ok ? await r.json() : [];
   } catch { state.hist = []; }
+  if (seq !== loadSeq) return;
   const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ["颱風", state.ty?.typhoon], ["降雨預報圖", state.ty?.maps]];
   for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
   const last = state.rain?.frames?.ok ? state.rain.frames.data.frames.at(-1) : null;
@@ -325,10 +326,10 @@ function initMap() {
 const usable = (sec, max = 40) => sec?.ok && ageMin(sec.data.time) <= max ? sec.data : null;
 function renderRainLine() {
   const q = usable(state.rain?.qpf), r = usable(state.rain?.radar);
-  let head = "無法判斷 1 小時內會不會下雨";
+  let head = "無法判斷竹東 1 小時內會不會下雨";
   if (q) head = q.town_mm >= 0.5 ? "1 小時內竹東可能下雨"
     : q.max_mm >= 0.5 || (r && r.max_dbz >= 30) ? "竹東暫無雨，20 公里內有雨區"
-    : r ? "1 小時內竹東不太會下雨" : "預報無雨，但缺雷達資料";
+    : r ? "1 小時內竹東不太會下雨" : "竹東預報無雨，但缺雷達資料";
   const detail = [
     q ? `預報：竹東 ${q.town_mm} mm、20 公里內最大 ${q.max_mm} mm（${stamp(q.time)}）` : "1 小時預報：無資料",
     r ? `回波：20 公里內最大 ${Math.max(0, Math.round(r.max_dbz))} dBZ（${stamp(r.time)}）` : "雷達回波：無資料",
@@ -520,6 +521,8 @@ function setLoc(loc) {
   showTitle();
   $("locbox").hidden = true;
   if (map) map.setView(here(), 11);
+  state.fc = null;               // 新地點讀到前不能沿用舊預報
+  render();
   load();
 }
 function pickTown(county, town) {

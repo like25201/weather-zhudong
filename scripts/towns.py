@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """各鄉鎮預報（換地點用）。每 3 小時更新一次，某縣失敗就沿用舊檔。
-用法：towns.py <site/data> <towndir>；有更新時印出 saved=true（其他訊息走 stderr）。"""
+用法：towns.py fetch|publish <site/data> <towndir>；fetch 有更新時印出 saved=true（其他訊息走 stderr）。"""
 import json
 import os
 import shutil
@@ -14,7 +14,7 @@ PAIRS = [(f"F-D0047-{1 + 4 * k:03d}", f"F-D0047-{3 + 4 * k:03d}") for k in range
 HOURLY = ["溫度", "體感溫度", "3小時降雨機率", "相對濕度", "風向", "風速", "天氣現象"]
 WEEKLY = ["天氣現象", "最高溫度", "最低溫度", "12小時降雨機率"]
 MAX_AGE = 3 * 3600
-BUDGET = 150
+BUDGET = 100
 
 
 def log(msg):
@@ -62,25 +62,32 @@ def write(path, data):
     os.replace(path + ".tmp", path)
 
 
-def update(outdir, towndir, get, clock=time.time):
+def refresh(towndir, get, clock=time.time):
+    """抓過期的縣市；每抓完一個就落地，被中斷也不白做。最久沒嘗試的先抓。"""
     os.makedirs(towndir, exist_ok=True)
     start, saved = clock(), False
     state_path = os.path.join(towndir, "state.json")
     state = read(state_path) or {}
-    for i, (hid, wid) in enumerate(PAIRS):
-        name = f"c{i:02d}.json"
-        if start - state.get(name, 0) < MAX_AGE:
-            continue
+    ok, tried = state.get("ok", {}), state.get("tried", {})
+    names = [f"c{i:02d}.json" for i in range(len(PAIRS))]
+    due = sorted((n for n in names if start - ok.get(n, 0) >= MAX_AGE), key=lambda n: tried.get(n, 0))
+    for name in due:
         if clock() - start > BUDGET:
             log("超過時間上限，其餘下次再抓")
             break
+        hid, wid = PAIRS[names.index(name)]
+        tried[name] = start
         try:
             write(os.path.join(towndir, name), county_file(get, hid, wid))
-            state[name], saved = start, True
+            ok[name], saved = start, True
         except Exception as e:
             log(f"{hid}/{wid} 失敗：{e if isinstance(e, (RuntimeError, ValueError)) else type(e).__name__}")
-    if saved:
-        write(state_path, state)
+        write(state_path, {"ok": ok, "tried": tried})
+    return saved
+
+
+def publish(outdir, towndir):
+    """把快取裡的檔案放進網站（不連網）。"""
     dest = os.path.join(outdir, "towns")
     os.makedirs(dest, exist_ok=True)
     index = []
@@ -95,12 +102,18 @@ def update(outdir, towndir, get, clock=time.time):
     write(os.path.join(dest, "index.json"), index)
     all_towns = [t for c in index for t in c["towns"]]
     log(f"鄉鎮預報：{len(index)} 縣市、{len(all_towns)} 鄉鎮，其中 {sum(1 for t in all_towns if t[1] and t[2])} 有座標")
-    return saved
 
 
-if __name__ == "__main__":
+def main(cmd, outdir, towndir):
+    if cmd == "publish":
+        publish(outdir, towndir)
+        return
     key = os.environ.get("CWA_API_KEY", "").strip()
     if not key:
         sys.exit("缺少 CWA_API_KEY")
-    ok = update(sys.argv[1], sys.argv[2], lambda ds: fetch.get(ds, key))
+    ok = refresh(towndir, lambda ds: fetch.get(ds, key, timeout=20, tries=1))
     print(f"saved={'true' if ok else 'false'}")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

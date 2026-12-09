@@ -77,18 +77,23 @@ jobs:
         timeout-minutes: 2
       - id: towns
         if: steps.fetch.outcome == 'success'
-        run: python scripts/towns.py site/data towns >> "$GITHUB_OUTPUT"
+        run: python scripts/towns.py fetch site/data towns >> "$GITHUB_OUTPUT"
         continue-on-error: true
         timeout-minutes: 4
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
       - uses: actions/cache/save@v6
-        if: steps.towns.outputs.saved == 'true'
+        if: steps.towns.outputs.saved == 'true' || steps.towns.outcome == 'failure'
         with:
           path: towns
           key: towns-${{ github.run_id }}-${{ github.run_attempt }}
         continue-on-error: true
         timeout-minutes: 2
+      - name: 發布鄉鎮預報（不連網；抓取被中斷也要發布舊檔）
+        if: steps.fetch.outcome == 'success'
+        run: python scripts/towns.py publish site/data towns
+        continue-on-error: true
+        timeout-minutes: 1
       # 觀測回看用的每小時快照
       - uses: actions/cache/restore@v6
         with:
