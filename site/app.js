@@ -53,9 +53,9 @@ async function load() {
       return await r.json();
     } catch (e) { problems.push(`讀不到 ${name}（${e.message}）`); return null; }
   };
-  const [obs, fc, rain, ty] = await Promise.all([get("obs.json"), loc ? townForecast(loc) : get("forecast.json"), get("rain.json"), get("typhoon.json")]);
+  const [obs, fc, rain, ty, tw] = await Promise.all([get("obs.json"), loc ? townForecast(loc) : get("forecast.json"), get("rain.json"), get("typhoon.json"), loc ? get("rain_tw.json") : null]);
   if (seq !== loadSeq) return;           // 期間又換了地點
-  [state.obs, state.fc, state.rain, state.ty] = [obs, fc, rain, ty];
+  [state.obs, state.fc, state.rain, state.ty, state.tw] = [obs, fc, rain, ty, tw];
   try {                       // 還沒有紀錄時不算錯誤
     const r = await fetch(`data/accuracy.json?t=${Date.now()}`, {cache:"no-store"});
     state.acc = r.ok ? await r.json() : null;
@@ -65,7 +65,7 @@ async function load() {
     state.hist = r.ok ? await r.json() : [];
   } catch { state.hist = []; }
   if (seq !== loadSeq) return;
-  const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ["颱風", state.ty?.typhoon], ["降雨預報圖", state.ty?.maps]];
+  const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ...(loc ? [["全台回波格點", state.tw?.radar], ["全台1小時預報", state.tw?.qpf]] : []), ["颱風", state.ty?.typhoon], ["降雨預報圖", state.ty?.maps]];
   for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
   const last = state.rain?.frames?.ok ? state.rain.frames.data.frames.at(-1) : null;
   if (last && ageMin(last.time) > 40) problems.push(`雷達回放圖停在 ${stamp(last.time)}，氣象署來源可能停更。`);
@@ -324,21 +324,52 @@ function initMap() {
 
 /* ---------- 1 小時內會不會下雨 ---------- */
 const usable = (sec, max = 40) => sec?.ok && ageMin(sec.data.time) <= max ? sec.data : null;
+/* 換地點後用全台粗格點（約 5 公里一格）：半徑內有效格點不到一半就當沒資料，不能當成沒下雨 */
+function twStats(d, center, radius, show, needHalf = true) {
+  if (!d) return null;
+  let max = null, here = null, hereD = 1e9, total = 0, valid = 0;
+  const cells = [];
+  const R = Math.max(radius, show || 0), dLat = R/111 + d.res, dLon = R/(111*Math.cos(center[0]*Math.PI/180)) + d.res;
+  const j1 = Math.max(0, Math.floor((center[0]-dLat-d.lat0)/d.res)), j2 = Math.min(d.ny-1, Math.ceil((center[0]+dLat-d.lat0)/d.res));
+  const i1 = Math.max(0, Math.floor((center[1]-dLon-d.lon0)/d.res)), i2 = Math.min(d.nx-1, Math.ceil((center[1]+dLon-d.lon0)/d.res));
+  for (let j = j1; j <= j2; j++) for (let i = i1; i <= i2; i++) {
+    const lat = d.lat0 + j*d.res, lon = d.lon0 + i*d.res, dk = distKm([lat,lon], center);
+    if (dk > Math.max(radius, show || 0)) continue;
+    const v = d.v[j*d.nx+i];
+    if (dk <= radius) { total++; if (v != null) { valid++; max = max == null ? v : Math.max(max, v); } }
+    if (dk < hereD) { hereD = dk; here = v; }
+    if (show && v != null && v >= 0.5 && dk <= show) cells.push([lat, lon, v]);
+  }
+  const covered = hereD <= d.res * 111 * 0.75;     // 最近格心在同一格內（res 是度、距離是公里）
+  return {town: covered ? here : null, max: total && valid && (!needHalf || valid >= total/2) ? max : null, cells};
+}
+function qpfView() {
+  if (!state.loc) return usable(state.rain?.qpf);
+  const d = usable(state.tw?.qpf), st = d && twStats(d, here(), 20, 80);
+  if (!st || st.town == null || st.max == null) return null;
+  return {time:d.time, res:d.res, town_mm:Math.max(0, st.town), max_mm:Math.max(0, st.max), cells:st.cells};
+}
+function radarView() {
+  if (!state.loc) return usable(state.rain?.radar);
+  const d = usable(state.tw?.radar), st = d && twStats(d, here(), 20, 0, false);   // 雷達：缺值常代表沒有回波，同竹東不套用過半限制
+  return st && st.max != null ? {time:d.time, max_dbz:st.max} : null;
+}
 function renderRainLine() {
-  const q = usable(state.rain?.qpf), r = usable(state.rain?.radar);
-  let head = "無法判斷竹東 1 小時內會不會下雨";
-  if (q) head = q.town_mm >= 0.5 ? "1 小時內竹東可能下雨"
-    : q.max_mm >= 0.5 || (r && r.max_dbz >= 30) ? "竹東暫無雨，20 公里內有雨區"
-    : r ? "1 小時內竹東不太會下雨" : "竹東預報無雨，但缺雷達資料";
+  const q = qpfView(), r = radarView(), nm = shortName();
+  let head = `無法判斷${nm} 1 小時內會不會下雨`;
+  if (q) head = q.town_mm >= 0.5 ? `1 小時內${nm}可能下雨`
+    : q.max_mm >= 0.5 || (r && r.max_dbz >= 30) ? `${nm}暫無雨，20 公里內有雨區`
+    : r ? `1 小時內${nm}不太會下雨` : `${nm}預報無雨，但缺雷達資料`;
   const detail = [
-    q ? `預報：竹東 ${q.town_mm} mm、20 公里內最大 ${q.max_mm} mm（${stamp(q.time)}）` : "1 小時預報：無資料",
+    q ? `預報：${nm} ${q.town_mm} mm、20 公里內最大 ${q.max_mm} mm（${stamp(q.time)}）` : "1 小時預報：無資料",
     r ? `回波：20 公里內最大 ${Math.max(0, Math.round(r.max_dbz))} dBZ（${stamp(r.time)}）` : "雷達回波：無資料",
+    ...(state.loc ? ["非竹東地點用全台約 5 公里一格的粗略資料，只供參考。"] : []),
   ];
   $("rainline").innerHTML = head + detail.map(d => `<small>${esc(d)}</small>`).join("");
 }
 
 /* ---------- 雷達 ---------- */
-let rmap, echo, qpfLayer, timer;
+let rmap, rring, rdot, echo, qpfLayer, timer;
 const warped = new Map();
 const mercY = lat => Math.log(Math.tan(Math.PI/4 + lat*Math.PI/360));
 /* 圖檔是等經緯度，地圖是麥卡托：逐列重新取樣，避免位置偏差。只取台灣周邊。 */
@@ -363,11 +394,11 @@ function warp(url, bounds) {
   return warped.get(url);
 }
 function initRadar() {
-  rmap = L.map("rmap", {preferCanvas:true}).setView(HOME, 9);
+  rmap = L.map("rmap", {preferCanvas:true}).setView(here(), 9);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:15, attribution:"© OpenStreetMap・雷達：中央氣象署"}).addTo(rmap);
   qpfLayer = L.layerGroup().addTo(rmap);
-  L.circle(HOME, {radius:20000, color:"#1747A6", weight:1.5, dashArray:"4 6", fill:false, interactive:false}).addTo(rmap);
-  L.circleMarker(HOME, {radius:5, color:"#fff", weight:2, fillColor:"#1747A6", fillOpacity:1, interactive:false}).addTo(rmap);
+  rring = L.circle(here(), {radius:20000, color:"#1747A6", weight:1.5, dashArray:"4 6", fill:false, interactive:false}).addTo(rmap);
+  rdot = L.circleMarker(here(), {radius:5, color:"#fff", weight:2, fillColor:"#1747A6", fillOpacity:1, interactive:false}).addTo(rmap);
 }
 function stopPlay() { clearInterval(timer); timer = null; $("play").textContent = "播放"; }
 const frames = () => state.rain?.frames?.ok ? state.rain.frames.data.frames : [];
@@ -390,10 +421,10 @@ function renderRadar() {
   state.frame = Math.min(state.frame, Math.max(0, list.length-1));
   if (!timer) state.frame = Math.max(0, list.length-1);
   $("slider").value = state.frame;
-  const q = usable(state.rain?.qpf);
+  const q = qpfView();
   $("rlegend").innerHTML = past ? "" : QPF_COLORS.map(x => `<span><i style="background:${x[1]}"></i>${x[2]}</span>`).join("");
   $("rsrc").textContent = past ? (list.length ? `共 ${list.length} 張，最新 ${stamp(list.at(-1).time)}` : "回放圖：無資料")
-    : q ? `起算 ${stamp(q.time)} 的未來 1 小時累積雨量，只顯示竹東 80 公里內、0.5 mm 以上。${q.cells.length ? "" : "目前沒有雨區。"}` : "1 小時預報：無資料";
+    : q ? `起算 ${stamp(q.time)} 的未來 1 小時累積雨量，只顯示${shortName()} 80 公里內、0.5 mm 以上${state.loc ? "（全台粗格點，約 5 公里一格）" : ""}。${q.cells.length ? "" : "目前沒有雨區。"}` : "1 小時預報：無資料";
   showFrame();
   if (!rmap) return;
   if (echo && (!past || !list.length)) { echo.remove(); echo = null; }
@@ -509,7 +540,7 @@ document.querySelector("nav").onclick = e => {
   scrollTo(0,0);
 };
 /* ---------- 換地點 ---------- */
-const LOCNOTE = "換地點會改目前天氣、預報、出門準備和觀測。快下雨判斷、雷達、早報固定用竹東。";
+const LOCNOTE = "換地點會改目前天氣、預報、出門準備和觀測。雷達與 1 小時降雨判斷也會跟著換（別處為約 5 公里一格的粗略資料）。快下雨通知、通知準確度、早報固定用竹東。";
 function fillTowns(county) {
   const c = state.towns.find(x => x.county === county);
   $("selt").innerHTML = `<option value="">選鄉鎮</option>` + (c?.towns || []).map(t => `<option>${esc(t[0])}</option>`).join("");
@@ -521,6 +552,7 @@ function setLoc(loc) {
   showTitle();
   $("locbox").hidden = true;
   if (map) map.setView(here(), 11);
+  if (rmap) { rmap.setView(here(), 9); rring.setLatLng(here()); rdot.setLatLng(here()); }
   state.fc = null;               // 新地點讀到前不能沿用舊預報
   render();
   load();

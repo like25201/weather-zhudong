@@ -129,6 +129,44 @@ def qpf_section(text, now, diag=None):
             "cells": [[round(a, 4), round(o, 4), round(v, 1)] for a, o, v in cells(g, MAP_KM) if v >= 0.5]}
 
 
+TW_BOX = (21.5, 26.5, 118.0, 122.5)     # 全台粗格點範圍：南、北、西、東
+TW_STRIDE = 4                            # 4x4 格取最大值，約 5 公里一格
+
+
+def coarse_section(text, now, strict=True):
+    """給「換地點」用的全台粗格點（每格取 4x4 的最大值）。缺值 null；-99 視為沒有（與竹東相同的假設）。
+    strict=False（雷達）：缺值常代表沒有回波，只在整份都缺值時才算失敗；雨量預報則缺值過半就失敗。"""
+    g = parse_grid(text)
+    if age_min(g["time"], now) > STALE_MIN:
+        raise ValueError(f"資料過舊（{g['time']}）")
+    s, n, w, e = TW_BOX
+    step = g["res"] * TW_STRIDE
+    lat0, lon0 = g["lat0"] + DLAT, g["lon0"] + DLON
+    j0, i0 = max(0, math.ceil((s - lat0) / g["res"])), max(0, math.ceil((w - lon0) / g["res"]))
+    ny, nx = int((n - s) / step), int((e - w) / step)
+    out, seen = [], 0
+    for b in range(ny):
+        for a in range(nx):
+            vals = []
+            for dj in range(TW_STRIDE):
+                for di in range(TW_STRIDE):
+                    j, i = j0 + b * TW_STRIDE + dj, i0 + a * TW_STRIDE + di
+                    if j < g["ny"] and i < g["nx"]:
+                        v = g["v"][j * g["nx"] + i]
+                        if v > -900:
+                            vals.append(0.0 if v == -99 else v)
+            if vals:
+                seen += 1
+                out.append(round(max(vals), 1))
+            else:
+                out.append(None)
+    if seen == 0 or (strict and seen < ny * nx / 4):
+        raise ValueError("全台格點多為缺值")
+    return {"time": g["time"], "res": round(step, 5), "nx": nx, "ny": ny,
+            "lat0": round(lat0 + j0 * g["res"] + step / 2 - g["res"] / 2, 4),
+            "lon0": round(lon0 + i0 * g["res"] + step / 2 - g["res"] / 2, 4), "v": out}
+
+
 def frame_section(meta_text, outdir, previous, get=download):
     """previous: 上一版的 frames 清單 [(time, 取得圖檔的函式)]。"""
     url = field(meta_text, "ProductURL", r'https?://[^"<\s]+')
@@ -203,8 +241,13 @@ def main(outdir="site/data", state_path="notify-state.json"):
         sys.exit("缺少環境變數 CWA_API_KEY")
     now = datetime.now(fetch.TPE)
     diag = {}
-    radar = fetch.section(lambda: radar_section(log_times("回波格點", file_text("O-A0059-001", key)), now, diag))
-    qpf = fetch.section(lambda: qpf_section(log_times("1小時預報", file_text("F-B0046-001", key)), now, diag))
+    texts = {}
+
+    def get(name, dataset):
+        texts[name] = file_text(dataset, key)
+        return log_times(name, texts[name])
+    radar = fetch.section(lambda: radar_section(get("回波格點", "O-A0059-001"), now, diag))
+    qpf = fetch.section(lambda: qpf_section(get("1小時預報", "F-B0046-001"), now, diag))
     alert = run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
     try:
         accuracy.run(outdir, os.path.join(os.path.dirname(state_path), "accuracy.json"),
@@ -217,9 +260,22 @@ def main(outdir="site/data", state_path="notify-state.json"):
         print(n, "OK" if s["ok"] else "失敗 " + s["error"])
     print("格點統計", diag)
     os.makedirs(outdir, exist_ok=True)
+    def coarse(k, strict):
+        if k not in texts:
+            raise ValueError("原始資料未取得")
+        return coarse_section(texts[k], now, strict)
+    tw = {"回波格點": fetch.section(lambda: coarse("回波格點", False)), "1小時預報": fetch.section(lambda: coarse("1小時預報", True))}
+    for n, sec in tw.items():
+        print("全台粗格點", n, "OK" if sec["ok"] else "失敗 " + sec["error"])
     with open(os.path.join(outdir, "rain.json"), "w", encoding="utf-8") as f:
         json.dump({"radar": radar, "qpf": qpf, "frames": frames, "diag": diag, "built": fetch.now()}, f,
                   ensure_ascii=False, separators=(",", ":"))
+    try:                 # 換地點用的粗格點寫不出來，不能影響主要資料
+        with open(os.path.join(outdir, "rain_tw.json"), "w", encoding="utf-8") as f:
+            json.dump({"radar": tw["回波格點"], "qpf": tw["1小時預報"], "built": fetch.now()}, f,
+                      ensure_ascii=False, separators=(",", ":"))
+    except Exception as e:
+        print("全台粗格點寫檔失敗", type(e).__name__)
 
 
 if __name__ == "__main__":

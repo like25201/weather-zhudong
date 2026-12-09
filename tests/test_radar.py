@@ -55,6 +55,28 @@ class R(unittest.TestCase):
         q = radar.qpf_section(grid(-99, spot=(24.736, 121.090, 6)), NOW)
         self.assertEqual((q["town_mm"], q["max_mm"]), (6, 6))
 
+    def test_coarse_grid(self):
+        c = radar.coarse_section(grid(-99, spot=(24.75, 121.75, 12)), NOW)
+        self.assertEqual((c["nx"], c["ny"], c["res"], len(c["v"])), (90, 100, 0.05, 9000))
+        self.assertEqual(max(c["v"]), 12)
+        i = c["v"].index(12)
+        self.assertLess(fetch.km((24.75, 121.75), (c["lat0"] + i // c["nx"] * c["res"], c["lon0"] + i % c["nx"] * c["res"])), 4.5)
+        self.assertEqual(sum(1 for v in c["v"] if v == 0), 8999)      # -99 當作沒有
+
+    def test_coarse_missing_is_null_not_dry(self):
+        self.assertFalse(fetch.section(lambda: radar.coarse_section(grid(-999), NOW))["ok"])
+        self.assertFalse(fetch.section(lambda: radar.coarse_section(grid(), NOW + timedelta(hours=1)))["ok"])
+        with self.assertRaises(ValueError):      # 只有一格有值、其餘缺值：整份不可用，不能當沒雨
+            radar.coarse_section(grid(-999, spot=(24.736, 121.090, 35)), NOW)
+
+    def test_coarse_radar_allows_mostly_missing(self):
+        g = grid(-999, spot=(24.736, 121.090, 35))
+        c = radar.coarse_section(g, NOW, strict=False)       # 雷達：只有一格有值也可用，其餘為 null
+        self.assertEqual(max(v for v in c["v"] if v is not None), 35)
+        self.assertGreater(sum(1 for v in c["v"] if v is None), 8000)
+        with self.assertRaises(ValueError):
+            radar.coarse_section(grid(-999), NOW, strict=False)
+
     def test_notify_flow(self):
         wet = {"ok": True, "data": {"max_dbz": 45}}
         bad = {"ok": False, "data": None}
