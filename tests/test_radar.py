@@ -29,8 +29,8 @@ class R(unittest.TestCase):
             self.assertLess(fetch.km(fetch.HOME, q["cells"][0][:2]), 1)
 
     def test_radius(self):
-        near = radar.qpf_section(grid(spot=(24.736 + 0.12, 121.090, 9)), NOW)    # 約 13 km
-        far = radar.qpf_section(grid(spot=(24.736 + 0.25, 121.090, 9)), NOW)     # 約 28 km
+        near = radar.qpf_section(grid(spot=(24.736 + 0.07, 121.090, 9)), NOW)    # 約 8 km
+        far = radar.qpf_section(grid(spot=(24.736 + 0.12, 121.090, 9)), NOW)     # 約 13 km
         self.assertEqual((near["town_mm"], near["max_mm"], far["max_mm"]), (0, 9, 0))
 
     def test_missing_and_stale_are_not_dry(self):
@@ -46,7 +46,7 @@ class R(unittest.TestCase):
     def test_diag_counts_raw_values(self):
         d = {}
         self.assertTrue(fetch.section(lambda: radar.qpf_section(grid(-99), NOW, d))["ok"])
-        self.assertGreater(d["qpf"]["area"]["m99"], 300)
+        self.assertGreater(d["qpf"]["area"]["m99"], 100)
         self.assertEqual(d["qpf"]["area"]["zero"], 0)
 
     def test_qpf_minus99_is_dry(self):

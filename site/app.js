@@ -317,7 +317,7 @@ function initMap() {
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:17, attribution:"© OpenStreetMap"}).addTo(map);
   dots = L.layerGroup().addTo(map);
   labels = L.layerGroup().addTo(map);
-  L.circle(HOME, {radius:20000, color:"#1747A6", weight:1, dashArray:"4 6", fill:false, interactive:false}).addTo(map);
+  L.circle(HOME, {radius:10000, color:"#1747A6", weight:1, dashArray:"4 6", fill:false, interactive:false}).addTo(map);
   map.on("moveend", drawLabels);
 }
 
@@ -344,24 +344,24 @@ function twStats(d, center, radius, show, needHalf = true) {
 }
 function qpfView() {
   if (!state.loc) return usable(state.rain?.qpf);
-  const d = usable(state.tw?.qpf), st = d && twStats(d, here(), 20, 80);
+  const d = usable(state.tw?.qpf), st = d && twStats(d, here(), 10, 80);
   if (!st || st.town == null || st.max == null) return null;
   return {time:d.time, res:d.res, town_mm:Math.max(0, st.town), max_mm:Math.max(0, st.max), cells:st.cells};
 }
 function radarView() {
   if (!state.loc) return usable(state.rain?.radar);
-  const d = usable(state.tw?.radar), st = d && twStats(d, here(), 20, 0, false);   // 雷達：缺值常代表沒有回波，同竹東不套用過半限制
+  const d = usable(state.tw?.radar), st = d && twStats(d, here(), 10, 0, false);   // 雷達：缺值常代表沒有回波，同竹東不套用過半限制
   return st && st.max != null ? {time:d.time, max_dbz:st.max} : null;
 }
 function renderRainLine() {
   const q = qpfView(), r = radarView(), nm = shortName();
   let head = `無法判斷${nm} 1 小時內會不會下雨`;
   if (q) head = q.town_mm >= 0.5 ? `1 小時內${nm}可能下雨`
-    : q.max_mm >= 0.5 || (r && r.max_dbz >= 30) ? `${nm}暫無雨，20 公里內有雨區`
+    : q.max_mm >= 0.5 || (r && r.max_dbz >= 30) ? `${nm}暫無雨，10 公里內有雨區`
     : r ? `1 小時內${nm}不太會下雨` : `${nm}預報無雨，但缺雷達資料`;
   const detail = [
-    q ? `預報：${nm} ${q.town_mm} mm、20 公里內最大 ${q.max_mm} mm（${stamp(q.time)}）` : "1 小時預報：無資料",
-    r ? `回波：20 公里內最大 ${Math.max(0, Math.round(r.max_dbz))} dBZ（${stamp(r.time)}）` : "雷達回波：無資料",
+    q ? `預報：${nm} ${q.town_mm} mm、10 公里內最大 ${q.max_mm} mm（${stamp(q.time)}）` : "1 小時預報：無資料",
+    r ? `回波：10 公里內最大 ${Math.max(0, Math.round(r.max_dbz))} dBZ（${stamp(r.time)}）` : "雷達回波：無資料",
     ...(state.loc ? ["非竹東地點用全台約 5 公里一格的粗略資料，只供參考。"] : []),
   ];
   $("rainline").innerHTML = head + detail.map(d => `<small>${esc(d)}</small>`).join("");
@@ -396,7 +396,7 @@ function initRadar() {
   rmap = L.map("rmap", {preferCanvas:true}).setView(here(), 9);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:15, attribution:"© OpenStreetMap・雷達：中央氣象署"}).addTo(rmap);
   qpfLayer = L.layerGroup().addTo(rmap);
-  rring = L.circle(here(), {radius:20000, color:"#1747A6", weight:1.5, dashArray:"4 6", fill:false, interactive:false}).addTo(rmap);
+  rring = L.circle(here(), {radius:10000, color:"#1747A6", weight:1.5, dashArray:"4 6", fill:false, interactive:false}).addTo(rmap);
   rdot = L.circleMarker(here(), {radius:5, color:"#fff", weight:2, fillColor:"#1747A6", fillOpacity:1, interactive:false}).addTo(rmap);
 }
 function stopPlay() { clearInterval(timer); timer = null; $("play").textContent = "播放"; }

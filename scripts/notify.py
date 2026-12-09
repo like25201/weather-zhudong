@@ -3,8 +3,8 @@
 import json, os, sys, urllib.error, urllib.request, uuid
 from datetime import datetime, timedelta
 
-DBZ_MIN = 30            # 20 公里內最大回波
-MM_MIN = 3.0            # 20 公里內 1 小時預報最大雨量（對應 30 dBZ 的估計值）
+DBZ_MIN = 30            # 10 公里內最大回波
+MM_MIN = 3.0            # 10 公里內 1 小時預報最大雨量（對應 30 dBZ 的估計值）
 DRY_RESET = timedelta(hours=2)
 DAILY_CAP = 6
 PUSH_URL = "https://api.line.me/v2/bot/message/push"
@@ -37,7 +37,7 @@ def sent(state):
 
 
 def message(now, dbz, mm):
-    lines = [f"快下雨了｜竹東 20 公里內（{now:%m/%d %H:%M}）"]
+    lines = [f"快下雨了｜竹東 10 公里內（{now:%m/%d %H:%M}）"]
     if dbz is not None and dbz >= DBZ_MIN:
         lines.append(f"雷達回波最大 {dbz:.0f} dBZ")
     if mm is not None and mm >= MM_MIN:

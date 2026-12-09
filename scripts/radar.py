@@ -9,7 +9,7 @@ import fetch
 import notify
 
 FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/"
-RADIUS_KM = 20          # 通知範圍
+RADIUS_KM = 10          # 通知範圍
 TOWN_KM = 3             # 首頁「竹東會不會下雨」取樣範圍
 MAP_KM = 80             # 網頁地圖顯示預報雨區的範圍
 STALE_MIN = 40          # 超過就視為沒資料
