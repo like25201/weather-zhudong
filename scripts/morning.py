@@ -141,9 +141,9 @@ def clean_rain(m):
 
 def stylize_surface(m):
     """地面天氣圖改成柔和手繪風：地形與海面壓成灰藍底，等壓線淡化成白線，鋒面與高低壓用粗實色。"""
-    from PIL import ImageChops, ImageFilter, ImageOps, Image
-    gray = ImageOps.autocontrast(m.convert("L").filter(ImageFilter.MedianFilter(9)), cutoff=2)
-    base = ImageOps.colorize(gray, black="#8FA3B1", white="#DCE4E9").filter(ImageFilter.GaussianBlur(1.5))
+    from PIL import ImageChops, ImageEnhance, ImageFilter, Image
+    base = Image.blend(ImageEnhance.Color(m).enhance(0.3), Image.new("RGB", m.size, "#E4EAEE"), 0.4)   # 保留海岸線與地形，顏色壓淡
+    base = ImageEnhance.Contrast(base).enhance(0.9).filter(ImageFilter.GaussianBlur(0.7))
     h, sat, v = m.convert("HSV").split()
     band = lambda ch, lo, hi: ch.point(lambda x: 255 if lo <= x <= hi else 0)
     strong = ImageChops.multiply(band(sat, 135, 255), band(v, 110, 255))
@@ -151,9 +151,9 @@ def stylize_surface(m):
     red = ImageChops.multiply(strong, ImageChops.lighter(band(h, 0, 12), band(h, 240, 255)))
     yellow = ImageChops.multiply(strong, band(h, 28, 55))
     thick = lambda mask, n: mask.filter(ImageFilter.MaxFilter(n))
-    base.paste(Image.new("RGB", m.size, "#FFFFFF"), mask=yellow.filter(ImageFilter.GaussianBlur(0.6)).point(lambda x: x * 3 // 5))
-    base.paste(Image.new("RGB", m.size, "#3F78C2"), mask=thick(blue, 5))
-    base.paste(Image.new("RGB", m.size, "#D8553F"), mask=thick(red, 5))
+    base.paste(Image.new("RGB", m.size, "#FFFFFF"), mask=yellow.filter(ImageFilter.GaussianBlur(0.6)).point(lambda x: x * 4 // 5))
+    base.paste(Image.new("RGB", m.size, "#3F78C2"), mask=thick(blue, 3))
+    base.paste(Image.new("RGB", m.size, "#D8553F"), mask=thick(red, 3))
     return base
 
 
