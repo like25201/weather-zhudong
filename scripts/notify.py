@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 DBZ_MIN = 30            # 10 公里內最大回波
 MM_MIN = 3.0            # 10 公里內 1 小時預報最大雨量（對應 30 dBZ 的估計值）
+DBZ_CONFIRM = 15        # 預報雨量達標時，雷達至少要有這個回波才通知（雷達抓不到時只看預報）
 DRY_RESET = timedelta(hours=2)
 DAILY_CAP = 6
 PUSH_URL = "https://api.line.me/v2/bot/message/push"
@@ -17,7 +18,9 @@ def decide(state, now, dbz, mm):
     today = now.date().isoformat()
     if s["day"] != today:
         s["day"], s["count"] = today, 0
-    wet = (dbz is not None and dbz >= DBZ_MIN) or (mm is not None and mm >= MM_MIN)
+    radar_wet = dbz is not None and dbz >= DBZ_MIN
+    qpf_wet = mm is not None and mm >= MM_MIN and (dbz is None or dbz >= DBZ_CONFIRM)
+    wet = radar_wet or qpf_wet
     if not wet:
         return False, s
     if not s["last_wet"] or now - datetime.fromisoformat(s["last_wet"]) >= DRY_RESET:

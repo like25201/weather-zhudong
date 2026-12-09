@@ -25,6 +25,12 @@ class T(unittest.TestCase):
         self.assertEqual(run([(h(0), None, 3.0)])[0], [h(0)])
         self.assertEqual(run([(h(0), None, None)])[0], [])
 
+    def test_forecast_needs_radar_echo(self):
+        self.assertEqual(run([(h(0), 0, 3.0)])[0], [])        # 14:31 誤報：只有預報雨量、雷達沒回波
+        self.assertEqual(run([(h(0), 14.9, 5.0)])[0], [])
+        self.assertEqual(run([(h(0), 15, 3.0)])[0], [h(0)])   # 預報達標＋雷達有回波才通知
+        self.assertEqual(run([(h(0), 20, 2.9)])[0], [])
+
     def test_one_per_rain_event(self):
         ev = [(h(i / 6), 40, None) for i in range(30)]       # 連下 5 小時
         self.assertEqual(run(ev)[0], [h(0)])
