@@ -126,8 +126,20 @@ jobs:
         continue-on-error: true
         env:
           MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
+      # 轉涼提示：晚間比較明天與今天（今天的數字取自早報），任何一步失敗都不擋部署
+      - uses: actions/cache/restore@v6
+        with:
+          path: cool
+          key: cool-${{ github.run_id }}
+          restore-keys: cool-
+        continue-on-error: true
+      - id: cneed
+        run: python scripts/cooldown.py need site/data cool morning >> "$GITHUB_OUTPUT"
+        continue-on-error: true
+        env:
+          MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
       - name: 安裝畫圖工具
-        if: steps.mneed.outputs.need == 'true' && steps.fetch.outcome == 'success'
+        if: (steps.mneed.outputs.need == 'true' || steps.cneed.outputs.need == 'true') && steps.fetch.outcome == 'success'
         run: pip install -q pillow && sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
         continue-on-error: true
         timeout-minutes: 3
@@ -139,6 +151,21 @@ jobs:
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
           MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
+      - name: 轉涼提示產圖
+        if: steps.fetch.outcome == 'success' && steps.cneed.outputs.need == 'true'
+        run: python scripts/cooldown.py build site/data cool morning
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
+      - name: 轉涼提示圖保留最近幾張（部署用）
+        if: steps.fetch.outcome == 'success' && steps.cneed.outputs.need != 'true'
+        run: python scripts/cooldown.py build site/data cool morning
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          MORNING_MODE: skip
       - name: 觀測與預報抓取失敗時不部署（保留上一版）
         if: steps.fetch.outcome != 'success'
         run: exit 1
@@ -173,3 +200,18 @@ jobs:
         with:
           path: morning
           key: morning-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: 轉涼提示傳 LINE（發布成功後）
+        if: steps.deploy.outcome == 'success' || steps.deploy_retry.outcome == 'success'
+        run: python scripts/cooldown.py push cool
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          SITE_URL: https://like25201.github.io/weather-zhudong/
+          MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('cool/state.json') != ''
+        with:
+          path: cool
+          key: cool-${{ github.run_id }}-${{ github.run_attempt }}

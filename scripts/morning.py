@@ -393,7 +393,8 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     # 05:40 之前手動傳過的，不能擋掉當天排程
     same_day = bool(state) and state.get("date") == now.date().isoformat() and datetime.fromisoformat(state["made"]).time() >= START
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
-                      "sent": same_day and state.get("sent", False)})
+                      "sent": same_day and state.get("sent", False),
+                      "regs": [{"name": r["name"], "lo": r["lo"], "hi": r["hi"]} for r in regs]})
     print("早報已產生", [(r["name"], r["lo"], r["hi"], r["pops"], r["count"], r["total"]) for r in regs])
     return True
 
