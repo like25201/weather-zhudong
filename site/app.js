@@ -3,7 +3,15 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const NA = "無資料";
 const HOME = [24.736, 121.090];
-const state = {obs:null, fc:null, rain:null, ty:null, acc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind", hist:[], snap:null};
+const state = {obs:null, fc:null, rain:null, ty:null, acc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind", hist:[], snap:null, loc:null, towns:[]};
+try {                       // 儲存空間不可用就維持竹東
+  const v = JSON.parse(localStorage.getItem("loc"));
+  if (v && v.county && v.town && /^c\d\d\.json$/.test(v.file) && isFinite(v.lat) && isFinite(v.lon)) state.loc = v;
+} catch {}
+const here = () => state.loc ? [state.loc.lat, state.loc.lon] : HOME;
+const hereName = () => state.loc ? state.loc.town : "竹東鎮";
+const shortName = () => state.loc ? state.loc.county + state.loc.town : "竹東";
+const fromHere = s => state.loc ? Math.round(distKm([s.lat,s.lon], here())*10)/10 : s.km;
 
 /* ---------- 時間（一律台灣時間） ---------- */
 const parts = iso => {
@@ -20,7 +28,23 @@ const unit = (v,u) => v == null ? NA : v === "T" ? "雨跡" : `${(+v).toFixed(1)
 const compass = d => d == null ? "" : d === 990 ? "風向不定" : ["北","北北東","東北","東北東","東","東南東","東南","南南東","南","南南西","西南","西南西","西","西北西","西北","北北西"][Math.round(d/22.5)%16] + "風";
 
 /* ---------- 載入 ---------- */
+/* 其他鄉鎮的預報；讀不到就顯示無資料，不能拿竹東的頂替 */
+async function townForecast(loc) {
+  try {
+    const r = await fetch(`data/towns/${loc.file}?t=${Date.now()}`, {cache:"no-store"});
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const c = await r.json(), t = c.county === loc.county ? c.towns[loc.town] : null;
+    if (!t) throw new Error("找不到這個鄉鎮");
+    if (ageMin(c.fetched) > 12*60) throw new Error("鄉鎮預報超過 12 小時沒更新");
+    return {hourly:{ok:true, fetched:c.fetched, data:t.hourly, id:c.ids[0]}, weekly:{ok:true, fetched:c.fetched, data:t.weekly, id:c.ids[1]}, built:c.fetched, town:true};
+  } catch (e) {
+    const bad = {ok:false, error:e.message, fetched:new Date().toISOString()};
+    return {hourly:bad, weekly:bad, town:true};
+  }
+}
+let loadSeq = 0;
 async function load() {
+  const seq = ++loadSeq, loc = state.loc;
   const problems = [];
   const get = async name => {
     try {
@@ -29,7 +53,9 @@ async function load() {
       return await r.json();
     } catch (e) { problems.push(`讀不到 ${name}（${e.message}）`); return null; }
   };
-  [state.obs, state.fc, state.rain, state.ty] = await Promise.all([get("obs.json"), get("forecast.json"), get("rain.json"), get("typhoon.json")]);
+  const [obs, fc, rain, ty] = await Promise.all([get("obs.json"), loc ? townForecast(loc) : get("forecast.json"), get("rain.json"), get("typhoon.json")]);
+  if (seq !== loadSeq) return;           // 期間又換了地點
+  [state.obs, state.fc, state.rain, state.ty] = [obs, fc, rain, ty];
   try {                       // 還沒有紀錄時不算錯誤
     const r = await fetch(`data/accuracy.json?t=${Date.now()}`, {cache:"no-store"});
     state.acc = r.ok ? await r.json() : null;
@@ -47,7 +73,7 @@ async function load() {
     if (newest && (Date.now() - newest) / 60000 > 90)
       problems.push(`${n}觀測停在 ${stamp(new Date(newest).toISOString())}，氣象署開放資料可能停更。`);
   }
-  const built = state.obs?.built || state.fc?.built;
+  const built = state.obs?.built || (state.fc?.town ? null : state.fc?.built);
   if (built && ageMin(built) > 45) problems.push(`資料已超過 ${Math.floor(ageMin(built))} 分鐘沒更新（最後更新 ${stamp(built)}），排程可能停了。`);
   $("diag").hidden = !problems.length;
   $("diag").textContent = problems.join("\n");
@@ -66,12 +92,13 @@ const stations = () => (state.obs?.weather?.data || []).filter(fresh);
 const rains = () => (state.obs?.rain?.data || []).filter(fresh);
 
 function renderNow() {
-  const near = [...stations()].sort((a,b) => a.km - b.km);
-  const s = near.find(x => x.town === "竹東鎮" && x.temp != null) || near.find(x => x.temp != null && x.km <= 20);
-  const r = [...rains()].sort((a,b) => a.km - b.km).find(x => x.h1 != null && x.km <= 20);
-  if (!s) { $("now").innerHTML = `<div class="big">${NA}</div><div>竹東附近 20 公里內沒有 3 小時內的氣溫觀測</div>`; return; }
+  const near = stations().map(s => ({...s, km:fromHere(s)})).sort((a,b) => a.km - b.km);
+  const county = state.loc?.county || "新竹縣";
+  const s = near.find(x => x.town === hereName() && x.county === county && x.temp != null) || near.find(x => x.temp != null && x.km <= 20);
+  const r = rains().map(s => ({...s, km:fromHere(s)})).sort((a,b) => a.km - b.km).find(x => x.h1 != null && x.km <= 20);
+  if (!s) { $("now").innerHTML = `<div class="big">${NA}</div><div>${esc(shortName())}附近 20 公里內沒有 3 小時內的氣溫觀測</div>`; return; }
   $("now").innerHTML = `
-    <div>${esc(s.name)}站・距竹東 ${s.km} 公里・觀測 ${stamp(s.time)}</div>
+    <div>${esc(s.name)}站・距${esc(hereName())} ${s.km} 公里・觀測 ${stamp(s.time)}</div>
     <div class="big">${s.temp.toFixed(1)}°</div>
     <div>${esc(s.wx || "")}</div>
     <div class="grid">
@@ -91,19 +118,26 @@ function advice(at_, pops, winds) {
   if (hi - lo >= 7) tips.push("溫差大，分層穿");
   if (hi >= 32) tips.push("防曬、多補水");
   const pop = pops.length ? Math.max(...pops) : null;
+  if (pop == null) tips.push("降雨機率無資料，出門前自行確認");
+  if (!winds.length) tips.push("風速無資料");
   if (pop >= 70) tips.push("一定要帶雨具"); else if (pop >= 30) tips.push("帶雨具備用");
   if (winds.length && Math.max(...winds) >= 8) tips.push("風大，注意防風");
   return {lo, hi, pop, tips};
 }
 function renderWear() {
-  const d = state.fc?.hourly?.ok ? state.fc.hourly.data : null;
+  const sec = state.fc?.hourly, d = sec?.ok ? sec.data : null;
+  if (d && !(ageMin(sec.fetched) <= 360)) {
+    $("wear").hidden = false;
+    $("wear").innerHTML = `<h2>出門準備</h2><p class="src">預報超過 6 小時沒更新（${stamp(sec.fetched)}），暫不給建議。</p>`;
+    return;
+  }
   const from = Date.now(), to = from + 12*3600e3;
   const vals = (el, key) => (d?.[el] || []).filter(r => Date.parse(r.end || r.t) > from && Date.parse(r.t) < to)
-    .map(r => r[key]).filter(v => v != null && v !== "" && !isNaN(+v)).map(Number);
+    .map(r => String(r[key] ?? "").replace(/^[<>]=?\s*/, "")).filter(v => v !== "" && !isNaN(+v)).map(Number);
   const a = advice(vals("體感溫度","ApparentTemperature"), vals("3小時降雨機率","ProbabilityOfPrecipitation"), vals("風速","WindSpeed"));
   $("wear").hidden = !a;
   if (a) $("wear").innerHTML = `<h2>出門準備</h2><div>${a.tips.map(esc).join("・")}</div>
-    <p class="src">未來 12 小時體感 ${a.lo}–${a.hi}°${a.pop == null ? "" : `，降雨機率最高 ${a.pop}%`}。建議門檻為本頁自訂。</p>`;
+    <p class="src">未來 12 小時體感 ${a.lo}–${a.hi}°${a.pop == null ? "" : `，降雨機率最高 ${a.pop}%`}。建議門檻為本頁自訂。預報抓取 ${stamp(sec.fetched)}。</p>`;
 }
 
 /* ---------- 逐時 ---------- */
@@ -155,7 +189,7 @@ function renderHourly() {
     row("濕度%", val("相對濕度","RelativeHumidity")) +
     row("風向", val("風向","WindDirection")) +
     row("風速m/s", val("風速","WindSpeed")) + "</table>";
-  $("hsrc").textContent = `竹東鎮鄉鎮預報 F-D0047-009，抓取 ${stamp(sec.fetched)}。降雨機率為每 3 小時一段。`;
+  $("hsrc").textContent = `${shortName()}鄉鎮預報 ${sec.id || "F-D0047-009"}，抓取 ${stamp(sec.fetched)}。降雨機率為每 3 小時一段。`;
 }
 
 /* ---------- 一週 ---------- */
@@ -178,7 +212,7 @@ function renderWeek() {
     return `<div class="wk"><div><b>${p0.md}</b><br><small>週${p0.wd}</small></div><div>${lines}</div><div class="n">${pops}</div>
       <div class="t">${lo.length ? Math.min(...lo) : "–"}～${hi.length ? Math.max(...hi) : "–"}°</div></div>`;
   }).join("");
-  $("wsrc").textContent = `竹東鎮鄉鎮預報 F-D0047-011，抓取 ${stamp(sec.fetched)}。「–」表示氣象署該時段未提供。`;
+  $("wsrc").textContent = `${shortName()}鄉鎮預報 ${sec.id || "F-D0047-011"}，抓取 ${stamp(sec.fetched)}。「–」表示氣象署該時段未提供。`;
 }
 
 /* ---------- 觀測地圖 ---------- */
@@ -209,6 +243,7 @@ const pastHours = () => state.hist.filter(h => h.t.slice(0,13) < (state.obs?.bui
 let want = null;
 async function pickHour(file) {
   want = file;
+  state.herr = "";
   if (!file) { state.snap = null; return renderObs(); }
   try {
     const r = await fetch(`data/hist/${file}`);
@@ -216,7 +251,11 @@ async function pickHour(file) {
     const snap = await r.json();
     if (want !== file) return;
     state.snap = {...snap, file};
-  } catch (e) { $("ttime").textContent = `讀不到（${e.message}）`; return; }
+  } catch (e) {
+    if (want !== file) return;
+    want = state.snap?.file || null;            // 畫面維持原本那份
+    state.herr = `（${file.slice(8,10)} 時讀不到：${e.message}）`;
+  }
   renderObs();
 }
 function stepHour(d) {
@@ -256,9 +295,10 @@ function renderObs() {
 
   const list0 = pastHours();
   $("tline").hidden = !list0.length && !state.snap;
-  $("ttime").textContent = state.snap ? stamp(state.snap.t) : "目前";
+  $("ttime").textContent = (state.snap ? stamp(state.snap.t) : "目前") + (state.herr || "");
   const pts = points();
-  const list = [...pts].sort((a,b) => a.s.km - b.s.km).slice(0,8);
+  const list = pts.map(p => ({...p, s:{...p.s, km:fromHere(p.s)}})).sort((a,b) => a.s.km - b.s.km).slice(0,8);
+  $("nearh").textContent = `離${hereName()}最近的測站`;
   $("near").innerHTML = list.length ? list.map(p => `<div class="row"><span>${esc(p.s.name)} <small>${esc(p.s.town)}・${p.s.km} km・${parts(p.s.time).hm}</small></span><b>${esc(p.text)}</b></div>`).join("") : NA;
   const sec = state.el === "rain" ? state.obs?.rain : state.obs?.weather;
   const old = state.snap ? 0 : (sec?.data || []).filter(s => !fresh(s)).length;
@@ -273,7 +313,7 @@ function renderObs() {
   drawLabels();
 }
 function initMap() {
-  map = L.map("map", {preferCanvas:true}).setView(HOME, 11);
+  map = L.map("map", {preferCanvas:true}).setView(here(), 11);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:17, attribution:"© OpenStreetMap"}).addTo(map);
   dots = L.layerGroup().addTo(map);
   labels = L.layerGroup().addTo(map);
@@ -467,6 +507,59 @@ document.querySelector("nav").onclick = e => {
   if (tab === "typhoon") { if (!tmap) initTyphoon(); else tmap.invalidateSize(); renderTyphoon(); }
   scrollTo(0,0);
 };
+/* ---------- 換地點 ---------- */
+const LOCNOTE = "換地點會改目前天氣、預報、出門準備和觀測。快下雨判斷、雷達、早報固定用竹東。";
+function fillTowns(county) {
+  const c = state.towns.find(x => x.county === county);
+  $("selt").innerHTML = `<option value="">選鄉鎮</option>` + (c?.towns || []).map(t => `<option>${esc(t[0])}</option>`).join("");
+}
+function showTitle() { $("title").textContent = `${state.loc ? state.loc.town : "竹東"}天氣`; document.title = $("title").textContent; }
+function setLoc(loc) {
+  state.loc = loc && !(loc.county === "新竹縣" && loc.town === "竹東鎮") ? loc : null;
+  try { localStorage.setItem("loc", JSON.stringify(state.loc)); } catch {}
+  showTitle();
+  $("locbox").hidden = true;
+  if (map) map.setView(here(), 11);
+  load();
+}
+function pickTown(county, town) {
+  const c = state.towns.find(x => x.county === county), t = c?.towns.find(x => x[0] === town);
+  if (!t) return;
+  if (t[1] == null || t[2] == null) { $("locmsg").textContent = "這個鄉鎮缺座標，無法切換。"; return; }
+  setLoc({county, town, lat:t[1], lon:t[2], file:c.file});
+}
+async function openPicker() {
+  $("locbox").hidden = !$("locbox").hidden;
+  if ($("locbox").hidden) return;
+  $("locmsg").textContent = LOCNOTE;
+  try {
+    const r = await fetch(`data/towns/index.json?t=${Date.now()}`, {cache:"no-store"});
+    state.towns = r.ok ? await r.json() : [];
+  } catch { state.towns = []; }
+  if (!state.towns.length) { $("locmsg").textContent = "鄉鎮清單還沒準備好，晚點再試。"; return; }
+  $("selc").innerHTML = state.towns.map(c => `<option>${esc(c.county)}</option>`).join("");
+  $("selc").value = state.loc?.county || "新竹縣";
+  fillTowns($("selc").value);
+}
+$("locbtn").onclick = openPicker;
+$("selc").onchange = e => fillTowns(e.target.value);
+$("selt").onchange = e => pickTown($("selc").value, e.target.value);
+$("home0").onclick = () => setLoc(null);
+$("gps").onclick = () => {
+  if (!navigator.geolocation) { $("locmsg").textContent = "這個瀏覽器不支援定位。"; return; }
+  $("locmsg").textContent = "定位中…";
+  navigator.geolocation.getCurrentPosition(p => {          // 座標只在瀏覽器裡比對，不外傳
+    let best = null;
+    for (const c of state.towns) for (const t of c.towns) {
+      if (t[1] == null || t[2] == null) continue;
+      const d = distKm([p.coords.latitude, p.coords.longitude], [t[1], t[2]]);
+      if (!best || d < best.d) best = {d, county:c.county, town:t[0]};
+    }
+    if (!best || best.d > 30) { $("locmsg").textContent = "附近 30 公里內找不到鄉鎮。"; return; }
+    pickTown(best.county, best.town);
+  }, e => { $("locmsg").textContent = e.code === 1 ? "沒有定位權限。" : "定位失敗。"; }, {timeout:10000, maximumAge:600000});
+};
+showTitle();
 $("reload").onclick = load;
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 load();

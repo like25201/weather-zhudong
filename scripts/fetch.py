@@ -141,25 +141,31 @@ def rain_stations(records):
     return out
 
 
+def elements(loc):
+    """一個鄉鎮 → {element: [{t, end, <欄位>}]}。"""
+    out = {}
+    for el in loc.get("WeatherElement", []):
+        rows = []
+        for t in el.get("Time", []):
+            row = {"t": t.get("DataTime") or t.get("StartTime"), "end": t.get("EndTime")}
+            for ev in t.get("ElementValue", []):
+                for k, v in ev.items():
+                    row[k] = None if v in ("", " ", "-", "-99", None) else v
+            rows.append(row)
+        out[el.get("ElementName")] = rows
+    return out
+
+
 def town_forecast(records):
-    """回傳 {element: [{t, end, <欄位>}]}。"""
+    """回傳竹東鎮的 elements()。"""
     for group in records.get("Locations", []):
         for loc in group.get("Location", []):
             if loc.get("LocationName") != TOWN:
                 continue
-            elements = {}
-            for el in loc.get("WeatherElement", []):
-                rows = []
-                for t in el.get("Time", []):
-                    row = {"t": t.get("DataTime") or t.get("StartTime"), "end": t.get("EndTime")}
-                    for ev in t.get("ElementValue", []):
-                        for k, v in ev.items():
-                            row[k] = None if v in ("", " ", "-", "-99", None) else v
-                    rows.append(row)
-                elements[el.get("ElementName")] = rows
-            if not elements:
+            found = elements(loc)
+            if not found:
                 raise ValueError("預報沒有任何要素")
-            return elements
+            return found
     raise ValueError("找不到竹東鎮")
 
 

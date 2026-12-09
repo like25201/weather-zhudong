@@ -11,7 +11,12 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header><h1>竹東天氣</h1><button id="reload" class="pill">重新整理</button></header>
+<header><h1 id="title">竹東天氣</h1><span><button id="locbtn" class="pill">換地點</button> <button id="reload" class="pill">重新整理</button></span></header>
+<section id="locbox" class="card" hidden>
+  <div class="locrow"><select id="selc" aria-label="縣市"></select><select id="selt" aria-label="鄉鎮"></select></div>
+  <div class="locrow"><button id="gps" class="pill">用目前位置</button><button id="home0" class="pill">回竹東</button></div>
+  <p class="src" id="locmsg">換地點會改目前天氣、預報、出門準備和觀測。快下雨判斷、雷達、早報固定用竹東。</p>
+</section>
 <div id="diag" class="warn" hidden></div>
 
 <main id="home">
@@ -71,7 +76,7 @@
   <div id="map" class="map"></div>
   <div id="legend" class="legend"></div>
   <section class="card">
-    <h2>離竹東最近的測站</h2>
+    <h2 id="nearh">離竹東最近的測站</h2>
     <div id="near"></div>
     <p class="src" id="osrc"></p>
   </section>

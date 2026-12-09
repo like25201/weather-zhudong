@@ -19,12 +19,14 @@ def when(iso):
 
 
 def pick(section, keys, now):
-    """只收 3 小時內的觀測。"""
+    """只收 3 小時內的觀測；前一天的觀測不帶「今日雨量」。"""
     out = {}
     for s in (section or {}).get("data") or []:
         try:
-            if now - when(s["time"]) <= timedelta(hours=3):
-                out[s["id"]] = [s.get(k) for k in keys]
+            t = when(s["time"])
+            if now - t <= timedelta(hours=3):
+                same_day = t.astimezone(TW).date() == now.astimezone(TW).date()
+                out[s["id"]] = [None if k == "today" and not same_day else s.get(k) for k in keys]
         except (KeyError, TypeError, ValueError):
             continue
     return out
