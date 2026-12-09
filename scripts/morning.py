@@ -216,6 +216,9 @@ def render(path, now, regs, note, surface=None, rainmap=None):
                                         (rainmap, (748, 168, 1068, 690), (RAIN_RATIO, RAIN_CROP, None, clean_rain), "今日雨量預報", (768, 98))):
         if path_:
             fit(img, path_, box, *args)
+            if path_ == surface and abs(_ratio(path_) - SURFACE_RATIO) < 0.06:      # 柔和底圖上台灣不好認，標一下位置
+                d.ellipse([336, 466, 376, 506], outline="#2F5E8E", width=4)
+                d.text((356, 524), "台灣", font=font(30, "Bold"), fill="#2F5E8E", anchor="mm")
         else:
             d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
         pill(d, *at, label)
