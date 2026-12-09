@@ -221,6 +221,7 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push):
     except (OSError, ValueError):
         state = None
     go, state = notify.decide(state, now, dbz, mm)
+    print(f"通知判斷 回波={dbz} dBZ 預報雨量={mm} mm 符合條件={go}（門檻 {notify.DBZ_MIN} dBZ／{notify.MM_MIN} mm）")
     token, user = env.get("LINE_TOKEN", "").strip(), env.get("LINE_USER_ID", "").strip()
     pushed = False
     if go and token and user:
