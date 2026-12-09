@@ -90,6 +90,7 @@ def font(size, weight="Regular"):
 
 INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
+LAYOUT = "2026-12-09b"   # 版面改版時改這個值，已產好的舊版早報會自動重做
 SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP = 1.37, (0.27, 0.36, 0.67, 0.81), (0.784, 0.0, 1.0, 0.115)
 RAIN_RATIO, RAIN_CROP = 0.83, (0.295, 0.12, 0.90, 0.955)
 # 氣象署原圖上要蓋掉的部分（比例）：離島小框、數字色階、單位字樣
@@ -237,7 +238,7 @@ def due(now):
 
 
 def made_today(state, now, statedir):
-    return bool(state) and state.get("date") == now.date().isoformat() and os.path.exists(os.path.join(statedir, "img.jpg"))
+    return bool(state) and state.get("layout") == LAYOUT and state.get("date") == now.date().isoformat() and os.path.exists(os.path.join(statedir, "img.jpg"))
 
 
 def scheduled(state):
@@ -327,7 +328,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path)
     # 05:40 之前手動傳過的，不能擋掉當天排程
     same_day = bool(state) and state.get("date") == now.date().isoformat() and datetime.fromisoformat(state["made"]).time() >= START
-    dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode,
+    dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "sent": same_day and state.get("sent", False)})
     print("早報已產生", [(r["name"], r["lo"], r["hi"], r["pops"], r["count"], r["total"]) for r in regs])
     return True
