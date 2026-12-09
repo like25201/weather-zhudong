@@ -2,6 +2,7 @@
 """天氣早報：五區彙整、產圖、LINE 推圖。
 用法: morning.py need|build <輸出目錄> <狀態目錄>   或   morning.py push <狀態目錄>
 環境變數 MORNING_MODE: auto（排程）/ preview（只產圖）/ send（立刻產圖並傳送）"""
+import hashlib
 import json, math, os, re, shutil, sys, urllib.error, urllib.parse, urllib.request, uuid
 from datetime import datetime, time as clock
 
@@ -90,7 +91,7 @@ def font(size, weight="Regular"):
 
 INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
-LAYOUT = "2026-12-09c"   # 版面改版時改這個值，已產好的舊版早報會自動重做
+LAYOUT = hashlib.md5(open(__file__, "rb").read()).hexdigest()[:8]   # 程式一改，當天已產好的舊版早報就會自動重做
 SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP = 1.37, (0.27, 0.36, 0.67, 0.81), (0.784, 0.0, 1.0, 0.115)
 RAIN_RATIO, RAIN_CROP = 0.83, (0.295, 0.12, 0.90, 0.955)
 # 氣象署原圖上要蓋掉的部分（比例）：離島小框、數字色階、單位字樣
