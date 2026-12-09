@@ -36,6 +36,15 @@ def county_summary(el, day):
     return (min(temps) if temps else None, max(temps) if temps else None, pops, wx)
 
 
+def county_overview(data, day, county="新竹縣"):
+    """氣象署預報裡的「天氣預報綜合描述」文字（今天最早一段）。抓不到就回 None，早報照做、不放概況。"""
+    for r in data.get(county, {}).get("天氣預報綜合描述", []):
+        t, text = r.get("t") or "", r.get("WeatherDescription")
+        if t.startswith(day) and text:
+            return f"{county}：{text}"
+    return None
+
+
 def mean(vals):
     vals = [v for v in vals if v is not None]
     return sum(vals) / len(vals) if vals else None
@@ -91,6 +100,10 @@ def font(size, weight="Regular"):
 
 INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
+UP = 90                                  # 上半部加高，讓雨量圖放大、地面圖下方放概況說明
+SW = 680                                 # 左側（地面圖）寬度
+SURF_K = SW / 744                        # 相對舊版 744 寬的縮放
+SURF_H = round(610 * SURF_K)             # 地面圖高度（維持原長寬比）
 LAYOUT = hashlib.md5(open(__file__, "rb").read()).hexdigest()[:8]   # 程式一改，當天已產好的舊版早報就會自動重做
 SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP = 1.37, (0.27, 0.36, 0.67, 0.81), (0.784, 0.0, 1.0, 0.115)
 RAIN_RATIO, RAIN_CROP = 0.83, (0.295, 0.12, 0.90, 0.955)
@@ -204,32 +217,55 @@ def pill(d, x, y, text):
     d.text((x + w / 2, y + 29), text, font=f, fill="#FFFFFF", anchor="mm")
 
 
-def render(path, now, regs, note, surface=None, rainmap=None):
+def wrap(d, text, f, width, max_lines):
+    """依像素寬度折行，超過行數以「…」收尾。"""
+    lines, cur = [], ""
+    for ch in text:
+        if d.textlength(cur + ch, font=f) > width:
+            lines.append(cur)
+            cur = ch
+        else:
+            cur += ch
+    lines.append(cur)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = lines[-1][:-1] + "…"
+    return [l for l in lines if l]
+
+
+def render(path, now, regs, note, surface=None, rainmap=None, overview=None):
     from PIL import Image, ImageDraw
-    img = Image.new("RGB", (1080, 1300), PANEL)
+    img = Image.new("RGB", (1080, 1300 + UP), PANEL)
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, 1080, 84], fill=HEAD)
     d.text((540, 42), f"{now:%Y-%m-%d}({'一二三四五六日'[now.weekday()]}) 天氣早報", font=font(42, "Bold"), fill="#FFFFFF", anchor="mm")
-    d.rectangle([0, 84, 744, 694], fill="#D5D9DC")
-    d.rectangle([746, 84, 1080, 694], fill="#FFFFFF")
-    for path_, box, args, label, at in ((surface, (0, 84, 744, 694), (SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP, stylize_surface), "地面天氣圖", (14, 98)),
-                                        (rainmap, (748, 168, 1068, 690), (RAIN_RATIO, RAIN_CROP, None, clean_rain), "今日雨量預報", (768, 98))):
+    d.rectangle([0, 84, SW, 694 + UP], fill="#D5D9DC")
+    d.rectangle([SW + 2, 84, 1080, 694 + UP], fill="#FFFFFF")
+    for path_, box, args, label, at in ((surface, (0, 84, SW, 84 + SURF_H), (SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP, stylize_surface), "地面天氣圖", (14, 98)),
+                                        (rainmap, (SW + 4, 168, 1076, 690 + UP), (RAIN_RATIO, RAIN_CROP, None, clean_rain), "今日雨量預報", (SW + 24, 98))):
         if path_:
             fit(img, path_, box, *args)
             if path_ == surface and abs(_ratio(path_) - SURFACE_RATIO) < 0.06:      # 柔和底圖上台灣不好認，標一下位置
-                d.ellipse([336, 466, 376, 506], outline="#2F5E8E", width=4)
-                d.text((356, 524), "台灣", font=font(30, "Bold"), fill="#2F5E8E", anchor="mm")
+                cx, cy = round(356 * SURF_K), 84 + round(402 * SURF_K)      # 原版面（744 寬）上台灣的位置，依縮放換算
+                d.ellipse([cx - 19, cy - 19, cx + 19, cy + 19], outline="#2F5E8E", width=4)
+                d.text((cx, cy + 38), "台灣", font=font(30, "Bold"), fill="#2F5E8E", anchor="mm")
         else:
             d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
         pill(d, *at, label)
         if path_ == rainmap and path_ and abs(_ratio(path_) - RAIN_RATIO) < 0.06:
-            legend(d, 1010, 680)
+            legend(d, 1020, 680 + UP)
+    if overview:
+        d.text((16, 84 + SURF_H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
+        top = 84 + SURF_H + 50
+        for line in wrap(d, overview, font(27), SW - 32, 3):
+            d.text((16, top), line, font=font(27), fill=INK2)
+            top += 36
     w = 1080 / 5
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
-        d.text((x, 748), r["name"], font=font(52), fill=INK2, anchor="mm")
-        icon(d, x, 866, kind(r))
-        base = 1080
+        d.text((x, 748 + UP), r["name"], font=font(52), fill=INK2, anchor="mm")
+        icon(d, x, 866 + UP, kind(r))
+        base = 1080 + UP
         for j, (p, tag) in enumerate(zip(r["pops"], "早中晚")):
             bx = x - 54 + j * 54
             h = 0 if p is None else int(p * 0.85)
@@ -239,11 +275,11 @@ def render(path, now, regs, note, surface=None, rainmap=None):
             d.ellipse([bx - 20, base + 10, bx + 20, base + 50], fill=RED)
             d.text((bx, base + 29), tag, font=font(25, "Bold"), fill="#FFFFFF", anchor="mm")
         d.line([x - 82, base + 2, x + 82, base + 2], fill="#A9AFB3", width=3)
-        d.text((x, 1164), phrase(r), font=font(40), fill=INK2, anchor="mm")
+        d.text((x, 1164 + UP), phrase(r), font=font(40), fill=INK2, anchor="mm")
         temp = "–" if r["lo"] is None else f"{r['lo']}-{r['hi']}°"
-        d.text((x, 1218), temp, font=font(42), fill=INK2, anchor="mm")
-    d.line([20, 1252, 1060, 1252], fill="#B9BEC2", width=2)
-    d.text((540, 1276), f"降雨機率%・各區為縣市平均・資料：中央氣象署・{note}", font=font(20), fill=GRAY, anchor="mm")
+        d.text((x, 1218 + UP), temp, font=font(42), fill=INK2, anchor="mm")
+    d.line([20, 1252 + UP, 1060, 1252 + UP], fill="#B9BEC2", width=2)
+    d.text((540, 1276 + UP), f"降雨機率%・各區為縣市平均・資料：中央氣象署・{note}", font=font(20), fill=GRAY, anchor="mm")
     img.save(path, "JPEG", quality=88, optimize=True)   # LINE 預覽圖上限 1 MB
 
 
@@ -352,7 +388,8 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     surface = chart(key, os.path.join(statedir, "surface"))
     note = f"產圖 {now:%m/%d %H:%M}"
     note += f"。雨量圖 {issued:%m/%d %H:%M} 版" if issued else "。雨量圖時間不明"
-    draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path)
+    extra = {"overview": overview} if (overview := county_overview(data, now.date().isoformat())) else {}
+    draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
     same_day = bool(state) and state.get("date") == now.date().isoformat() and datetime.fromisoformat(state["made"]).time() >= START
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
