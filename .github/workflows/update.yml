@@ -142,6 +142,10 @@ jobs:
       - name: 觀測與預報抓取失敗時不部署（保留上一版）
         if: steps.fetch.outcome != 'success'
         run: exit 1
+      - name: 靜態檔加版本參數（避免瀏覽器快取舊版）
+        run: |
+          sed -i "s#href=\"app.css\"#href=\"app.css?v=${GITHUB_SHA::7}\"#; s#src=\"app.js\"#src=\"app.js?v=${GITHUB_SHA::7}\"#" site/index.html
+          grep -n 'app\.\(js\|css\)' site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
