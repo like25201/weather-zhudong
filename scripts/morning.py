@@ -90,7 +90,7 @@ def font(size, weight="Regular"):
 
 INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
-LAYOUT = "2026-12-09b"   # 版面改版時改這個值，已產好的舊版早報會自動重做
+LAYOUT = "2026-12-09c"   # 版面改版時改這個值，已產好的舊版早報會自動重做
 SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP = 1.37, (0.27, 0.36, 0.67, 0.81), (0.784, 0.0, 1.0, 0.115)
 RAIN_RATIO, RAIN_CROP = 0.83, (0.295, 0.12, 0.90, 0.955)
 # 氣象署原圖上要蓋掉的部分（比例）：離島小框、數字色階、單位字樣
@@ -139,6 +139,24 @@ def clean_rain(m):
     return m
 
 
+def stylize_surface(m):
+    """地面天氣圖改成柔和手繪風：地形與海面壓成灰藍底，等壓線淡化成白線，鋒面與高低壓用粗實色。"""
+    from PIL import ImageChops, ImageFilter, ImageOps, Image
+    gray = ImageOps.autocontrast(m.convert("L").filter(ImageFilter.MedianFilter(9)), cutoff=2)
+    base = ImageOps.colorize(gray, black="#8FA3B1", white="#DCE4E9").filter(ImageFilter.GaussianBlur(1.5))
+    h, sat, v = m.convert("HSV").split()
+    band = lambda ch, lo, hi: ch.point(lambda x: 255 if lo <= x <= hi else 0)
+    strong = ImageChops.multiply(band(sat, 135, 255), band(v, 110, 255))
+    blue = ImageChops.multiply(strong, band(h, 140, 195))
+    red = ImageChops.multiply(strong, ImageChops.lighter(band(h, 0, 12), band(h, 240, 255)))
+    yellow = ImageChops.multiply(strong, band(h, 28, 55))
+    thick = lambda mask, n: mask.filter(ImageFilter.MaxFilter(n))
+    base.paste(Image.new("RGB", m.size, "#FFFFFF"), mask=yellow.filter(ImageFilter.GaussianBlur(0.6)).point(lambda x: x * 3 // 5))
+    base.paste(Image.new("RGB", m.size, "#3F78C2"), mask=thick(blue, 5))
+    base.paste(Image.new("RGB", m.size, "#D8553F"), mask=thick(red, 5))
+    return base
+
+
 def legend(d, x, bottom):
     step = 17
     for i, c in enumerate(SCALE):
@@ -153,8 +171,13 @@ def fit(img, path, box, ratio, crop, stamp=None, clean=None):
     m = Image.open(path).convert("RGB")
     w, h = m.size
     ok = abs(w / h - ratio) < 0.06
+    orig = m
     if ok and clean:
-        m = clean(m)
+        try:
+            m = clean(m.copy())
+        except Exception as e:             # 風格化失敗就用原圖，早報照做
+            print("圖片處理失敗", type(e).__name__)
+            m = orig
     part = m.crop((int(w * crop[0]), int(h * crop[1]), int(w * crop[2]), int(h * crop[3]))) if ok else m
     bw, bh = box[2] - box[0], box[3] - box[1]
     k = min(bw / part.width, bh / part.height)
@@ -162,7 +185,7 @@ def fit(img, path, box, ratio, crop, stamp=None, clean=None):
     x, y = box[0] + (bw - part.width) // 2, box[1] + (bh - part.height) // 2
     img.paste(part, (x, y))
     if ok and stamp:                      # 保留原圖右上角的單位與時間標籤
-        t = m.crop((int(w * stamp[0]), int(h * stamp[1]), int(w * stamp[2]), int(h * stamp[3])))
+        t = orig.crop((int(w * stamp[0]), int(h * stamp[1]), int(w * stamp[2]), int(h * stamp[3])))
         t = t.resize((220, round(220 * t.height / t.width)), Image.LANCZOS)
         img.paste(t, (box[2] - t.width, box[1]))
 
@@ -188,7 +211,7 @@ def render(path, now, regs, note, surface=None, rainmap=None):
     d.text((540, 42), f"{now:%Y-%m-%d}({'一二三四五六日'[now.weekday()]}) 天氣早報", font=font(42, "Bold"), fill="#FFFFFF", anchor="mm")
     d.rectangle([0, 84, 744, 694], fill="#D5D9DC")
     d.rectangle([746, 84, 1080, 694], fill="#FFFFFF")
-    for path_, box, args, label, at in ((surface, (0, 84, 744, 694), (SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP), "地面天氣圖", (14, 98)),
+    for path_, box, args, label, at in ((surface, (0, 84, 744, 694), (SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP, stylize_surface), "地面天氣圖", (14, 98)),
                                         (rainmap, (748, 168, 1068, 690), (RAIN_RATIO, RAIN_CROP, None, clean_rain), "今日雨量預報", (768, 98))):
         if path_:
             fit(img, path_, box, *args)
