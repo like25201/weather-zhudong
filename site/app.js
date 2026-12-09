@@ -155,7 +155,10 @@ function renderWeek() {
 }
 
 /* ---------- 觀測地圖 ---------- */
-const ELEMENTS = {temp:"溫度", wx:"天氣", rain:"雨量", wind:"風", rh:"濕度", pres:"氣壓"};
+/* 體感溫度：AT = 1.04T + 0.2e − 0.65V − 2.7（e 為水氣壓 hPa） */
+const feels = s => s.temp == null || s.rh == null || s.wind == null ? null
+  : 1.04*s.temp + 0.2*(s.rh/100*6.105*Math.exp(17.27*s.temp/(237.7+s.temp))) - 0.65*s.wind - 2.7;
+const ELEMENTS = {temp:"溫度", feel:"體感", wx:"天氣", rain:"雨量", wind:"風", rh:"濕度", pres:"氣壓"};
 const RANGES = {today:"今日", m10:"10分", h1:"1時", h3:"3時", h6:"6時", h12:"12時", h24:"24時"};
 const SCALES = {
   temp:[[10,"#1747A6","<10°"],[18,"#0891B2","10–18"],[24,"#157347","18–24"],[30,"#E8A33D","24–30"],[Infinity,"#C62828","≥30"]],
@@ -165,10 +168,12 @@ const SCALES = {
   pres:[[Infinity,"#1747A6","hPa"]],
   wx:[[Infinity,"#1747A6","點圓點看天氣"]],
 };
+SCALES.feel = SCALES.temp;
 let map, dots, labels;
 function points() {
   const el = state.el;
   if (el === "rain") return rains().filter(s => s[state.range] != null).map(s => ({s, v:s[state.range], text:f1(s[state.range])}));
+  if (el === "feel") return stations().map(s => ({s, v:feels(s)})).filter(p => p.v != null).map(p => ({...p, text:p.v.toFixed(1)+"°"}));
   const key = el === "wind" ? state.wind : el;
   return stations().filter(s => s[key] != null).map(s => ({s, v:s[key],
     text: el === "wx" ? s.wx : el === "temp" ? s.temp.toFixed(1)+"°" : el === "rh" ? Math.round(s.rh)+"%" : (+s[key]).toFixed(1)}));
@@ -197,7 +202,7 @@ function renderObs() {
   $("near").innerHTML = list.length ? list.map(p => `<div class="row"><span>${esc(p.s.name)} <small>${esc(p.s.town)}・${p.s.km} km・${parts(p.s.time).hm}</small></span><b>${esc(p.text)}</b></div>`).join("") : NA;
   const sec = state.el === "rain" ? state.obs?.rain : state.obs?.weather;
   const old = (sec?.data || []).filter(s => !fresh(s)).length;
-  $("osrc").textContent = sec?.ok ? `共 ${pts.length} 站有值，抓取 ${stamp(sec.fetched)}。${old ? `另有 ${old} 站觀測超過 3 小時，未顯示。` : ""}` : "";
+  $("osrc").textContent = sec?.ok ? `共 ${pts.length} 站有值，抓取 ${stamp(sec.fetched)}。${old ? `另有 ${old} 站觀測超過 3 小時，未顯示。` : ""}${state.el === "feel" ? "體感為本頁用氣溫、濕度、風速換算，不含日照。" : ""}` : "";
 
   if (!map) return;
   dots.clearLayers();
@@ -302,7 +307,18 @@ $("play").onclick = () => {
   if (timer) return stopPlay();
   if (!frames().length) return;
   $("play").textContent = "暫停";
-  timer = setInterval(() => { state.frame = (state.frame+1) % frames().length; $("slider").value = state.frame; showFrame(); }, 600);
+  startTimer();
+};
+const SPEEDS = [["慢",1200],["中",600],["快",250]];
+let speed = 1;
+function startTimer() {
+  clearInterval(timer);
+  timer = setInterval(() => { state.frame = (state.frame+1) % frames().length; $("slider").value = state.frame; showFrame(); }, SPEEDS[speed][1]);
+}
+$("speed").onclick = () => {
+  speed = (speed+1) % SPEEDS.length;
+  $("speed").textContent = `速度 ${SPEEDS[speed][0]}`;
+  if (timer) startTimer();
 };
 
 /* ---------- 通知準確度 ---------- */
