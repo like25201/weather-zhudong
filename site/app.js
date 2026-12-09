@@ -145,8 +145,6 @@ function renderWear() {
 const HOURLY = {
   temp:{label:"溫度", el:"溫度", key:"Temperature", u:"°"},
   pop:{label:"降雨機率", el:"3小時降雨機率", key:"ProbabilityOfPrecipitation", u:"%"},
-  rh:{label:"濕度", el:"相對濕度", key:"RelativeHumidity", u:"%"},
-  wind:{label:"風速", el:"風速", key:"WindSpeed", u:""},
 };
 /* 取涵蓋時間 t 的那一筆；點資料要時間相同 */
 function at(rows, t) {
@@ -164,22 +162,25 @@ function renderHourly() {
   if (!times.length) { $("hchart").innerHTML = ""; $("htable").innerHTML = NA; $("hsrc").textContent = ""; return; }
   const cfg = HOURLY[state.hour];
   const vals = times.map(t => { const v = at(d[cfg.el], t)?.[cfg.key]; return v == null || isNaN(+v) ? null : +v; });
-  const have = vals.filter(v => v != null), W = 46, H = 120;
+  const have = vals.filter(v => v != null), W = 46, H = 138;
   if (have.length) {
     const lo = state.hour === "temp" ? Math.min(...have) - 2 : 0;
-    const hi = state.hour === "pop" || state.hour === "rh" ? 100 : Math.max(...have) + 1;
-    const y = v => H - 18 - (v - lo) / (hi - lo || 1) * (H - 40);
+    const hi = state.hour === "pop" ? 100 : Math.max(...have) + 1;
+    const y = v => H - 18 - (v - lo) / (hi - lo || 1) * (H - 52);       // 上方留位置給日期標示
     $("hchart").innerHTML = `<svg width="${times.length*W}" height="${H}" role="img" aria-label="${cfg.label}">` + vals.map((v,i) => {
       const x = i*W + W/2, p = parts(times[i]);
+      const newDay = i === 0 || p.day !== parts(times[i-1]).day;            // 跨日：分隔線與日期
+      const day = newDay ? (i ? `<line x1="${i*W}" y1="4" x2="${i*W}" y2="${H-4}" stroke="#1747A6" stroke-width="1" stroke-dasharray="3 3"/>` : "")
+        + `<text x="${i*W+3}" y="11" font-size="10" font-weight="700" fill="#1747A6">${p.md}（${p.wd}）</text>` : "";
       const mark = v == null ? "" : (state.hour === "temp"
         ? `<circle cx="${x}" cy="${y(v)}" r="4" fill="#1747A6"/>`
         : `<rect x="${x-9}" y="${y(v)}" width="18" height="${H-18-y(v)}" rx="4" fill="#0891B2"/>`)
         + `<text x="${x}" y="${y(v)-7}" text-anchor="middle" font-size="11" fill="#142038">${v}${cfg.u}</text>`;
-      return mark + `<text x="${x}" y="${H-3}" text-anchor="middle" font-size="11" fill="#55627D">${p.h}時</text>`;
+      return day + mark + `<text x="${x}" y="${H-3}" text-anchor="middle" font-size="11" fill="#55627D">${p.h}時</text>`;
     }).join("") + "</svg>";
   } else $("hchart").innerHTML = NA;
 
-  const row = (label, fn) => `<tr><th>${label}</th>${times.map(t => `<td>${esc(fn(t) ?? "–")}</td>`).join("")}</tr>`;
+  const row = (label, fn) => `<tr><th>${label}</th>${times.map((t, i) => `<td${i && parts(t).day !== parts(times[i-1]).day ? ' class="newday"' : ""}>${esc(fn(t) ?? "–")}</td>`).join("")}</tr>`;
   const val = (el, key) => t => at(d[el], t)?.[key];
   $("htable").innerHTML = "<table>" +
     row("時間", t => `${parts(t).md} ${parts(t).hm}`) +
@@ -187,9 +188,7 @@ function renderHourly() {
     row("氣溫°", val("溫度","Temperature")) +
     row("體感°", val("體感溫度","ApparentTemperature")) +
     row("降雨%", val("3小時降雨機率","ProbabilityOfPrecipitation")) +
-    row("濕度%", val("相對濕度","RelativeHumidity")) +
-    row("風向", val("風向","WindDirection")) +
-    row("風速m/s", val("風速","WindSpeed")) + "</table>";
+    row("風向", val("風向","WindDirection")) + "</table>";
   $("hsrc").textContent = `${shortName()}鄉鎮預報 ${sec.id || "F-D0047-009"}，抓取 ${stamp(sec.fetched)}。降雨機率為每 3 小時一段。`;
 }
 
