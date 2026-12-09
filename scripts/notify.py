@@ -70,7 +70,7 @@ def send_test(env=os.environ, sender=push):
     missing = [n for n, v in (("LINE_TOKEN", token), ("LINE_USER_ID", user)) if not v]
     if missing:
         sys.exit("缺少 secrets：" + "、".join(missing))
-    if not sender(token, user, "竹東天氣｜測試訊息\n收到這則代表 LINE 通知設定成功。", str(uuid.uuid4())):
+    if not sender(token, user, "天氣預測｜測試訊息\n收到這則代表 LINE 通知設定成功。", str(uuid.uuid4())):
         sys.exit("測試推播失敗")
     print("測試推播已送出")
 

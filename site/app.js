@@ -544,7 +544,7 @@ function fillTowns(county) {
   const c = state.towns.find(x => x.county === county);
   $("selt").innerHTML = `<option value="">選鄉鎮</option>` + (c?.towns || []).map(t => `<option>${esc(t[0])}</option>`).join("");
 }
-function showTitle() { $("title").textContent = `${state.loc ? state.loc.town : "竹東"}天氣`; document.title = $("title").textContent; }
+function showTitle() { $("title").textContent = state.loc ? `${state.loc.town}天氣預測` : "天氣預測"; document.title = $("title").textContent; }
 function setLoc(loc) {
   state.loc = loc && !(loc.county === "新竹縣" && loc.town === "竹東鎮") ? loc : null;
   try { localStorage.setItem("loc", JSON.stringify(state.loc)); } catch {}
