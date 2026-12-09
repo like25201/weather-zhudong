@@ -64,12 +64,27 @@ class Accuracy(unittest.TestCase):
     def test_first_ever_sample_wet_is_not_miss(self):
         self.assertEqual(play([(0, None, S(0, True, True))])["misses"], [])
 
-    def test_sample_uses_nearest_only(self):
-        st = lambda km, m10: {"km": km, "time": T0.isoformat(), "m10": m10, "h1": 0.0, "name": str(km)}
-        obs = {"rain": {"data": [st(9, 0.0), st(2, "T"), st(1, None)]}}
-        self.assertIsNone(accuracy.sample(obs))        # 最近站缺值，不改用遠站
-        obs["rain"]["data"].pop()
-        self.assertEqual((accuracy.sample(obs)["name"], accuracy.sample(obs)["m10"]), ("2", True))
+    def test_sample_any_station_within_5km(self):
+        st = lambda km, m10, h1=0.0, name=None: {"km": km, "time": T0.isoformat(), "m10": m10, "h1": h1, "name": name or str(km)}
+        # 9 公里外的站不算；5 公里內任一站有雨就算有雨
+        obs = {"rain": {"data": [st(9, "T"), st(2, 0.0), st(4, 0.5)]}}
+        s = accuracy.sample(obs)
+        self.assertEqual((s["m10"], s["h1"], s["name"], s["names"]), (True, False, "4", "2、4"))
+        # 全部有資料且都沒雨 → 乾
+        obs = {"rain": {"data": [st(2, 0.0), st(4, 0.0)]}}
+        s = accuracy.sample(obs)
+        self.assertEqual((s["m10"], s["h1"]), (False, False))
+        # 有站缺值又沒看到雨 → 不能確定沒雨
+        obs = {"rain": {"data": [st(2, 0.0), st(4, None)]}}
+        self.assertIsNone(accuracy.sample(obs))
+        # 有站缺值但另一站 10 分鐘內有雨 → 仍算有雨
+        obs = {"rain": {"data": [st(2, 0.5, 1.0), st(4, None)]}}
+        self.assertTrue(accuracy.sample(obs)["m10"])
+        # 有站缺值、另一站只有 1 小時內有雨 → 無法確定 10 分鐘內，當沒資料
+        obs = {"rain": {"data": [st(2, 0.0, 1.0), st(4, None)]}}
+        self.assertIsNone(accuracy.sample(obs))
+        # 5 公里內沒有站、或資料壞掉
+        self.assertIsNone(accuracy.sample({"rain": {"data": [st(9, 0.0)]}}))
         self.assertIsNone(accuracy.sample({"rain": {"ok": False, "data": None}}))
 
     def test_site_error_does_not_reset(self):

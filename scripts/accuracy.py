@@ -1,4 +1,4 @@
-"""通知準確度紀錄：用竹東最近的雨量站對照「1 小時內有沒有下雨」。
+"""通知準確度紀錄：用竹東 5 公里內的雨量站（任一站有雨就算）對照「1 小時內有沒有下雨」。
 
 alerts[].result：hit 有下雨／false 沒下雨／raining 通知時已在下／unknown 缺資料／None 等待中
 misses[]：沒有事先通知就開始下的雨
@@ -18,15 +18,26 @@ def wet(v):
 
 
 def sample(obs):
-    """離竹東最近的雨量站（固定看它）；它缺值就回 None，不改用更遠的站。"""
+    """竹東 STATION_KM 公里內所有雨量站合併判斷：任一站有雨就算有雨。
+    沒雨要「所有站都有資料且都沒雨」才算；有站缺值又沒看到雨，就當沒資料（回 None）。"""
     sec = (obs or {}).get("rain") or {}
-    near = sorted((s for s in sec.get("data") or [] if s["km"] <= STATION_KM), key=lambda s: s["km"])
+    near = [s for s in sec.get("data") or [] if s["km"] <= STATION_KM]
     if not near:
         return None
-    s = near[0]
-    if not s.get("time") or s.get("m10") is None or s.get("h1") is None:
+    ok = [s for s in near if s.get("time") and s.get("m10") is not None and s.get("h1") is not None]
+    if not ok:
         return None
-    return {"time": datetime.fromisoformat(s["time"]), "m10": wet(s["m10"]), "h1": wet(s["h1"]), "name": s["name"]}
+    latest = max(datetime.fromisoformat(s["time"]) for s in ok)
+    ok = [s for s in ok if datetime.fromisoformat(s["time"]) == latest]   # 只用同一個觀測時間的站
+    m10 = any(wet(s["m10"]) for s in ok)
+    h1 = any(wet(s["h1"]) for s in ok)
+    if len(ok) < len(near) and not m10:
+        return None                                   # 有站缺值或過舊：不能確定「沒雨」；h1 有雨也無法確定 10 分鐘內有沒有
+    names = sorted(near, key=lambda s: s["km"])
+    wet_names = [s["name"] for s in sorted(ok, key=lambda s: s["km"]) if wet(s["m10"]) or wet(s["h1"])]
+    return {"time": latest, "m10": m10, "h1": h1,
+            "name": "、".join(wet_names or [s["name"] for s in names]),
+            "names": "、".join(s["name"] for s in names)}
 
 
 def subtract(span, dry):
@@ -99,7 +110,7 @@ def update(log, now, alert, smp):
             end = left[-1][1]
             log["last_wet"] = iso(max(end, last_wet) if last_wet else end)
         log["last_seen"] = iso(t)
-        log["station"] = smp["name"]
+        log["station"] = smp.get("names", smp["name"])
 
     for k in ("alerts", "misses"):
         log[k] = [x for x in log[k] if now - at(x["t"]) <= KEEP]
