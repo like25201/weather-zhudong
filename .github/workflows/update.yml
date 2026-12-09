@@ -139,6 +139,13 @@ jobs:
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
           MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
+      - name: 暫存地面天氣圖原檔（調整早報版面用，1 天後自動刪除）
+        if: always() && hashFiles('morning/surface') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: surface-chart
+          path: morning/surface
+          retention-days: 1
       - name: 觀測與預報抓取失敗時不部署（保留上一版）
         if: steps.fetch.outcome != 'success'
         run: exit 1
