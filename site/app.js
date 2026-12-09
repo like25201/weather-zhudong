@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const NA = "無資料";
 const HOME = [24.736, 121.090];
-const state = {obs:null, fc:null, rain:null, ty:null, acc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind"};
+const state = {obs:null, fc:null, rain:null, ty:null, acc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind", hist:[], snap:null};
 
 /* ---------- 時間（一律台灣時間） ---------- */
 const parts = iso => {
@@ -34,6 +34,10 @@ async function load() {
     const r = await fetch(`data/accuracy.json?t=${Date.now()}`, {cache:"no-store"});
     state.acc = r.ok ? await r.json() : null;
   } catch { state.acc = null; }
+  try {                       // 剛啟用時還沒有快照
+    const r = await fetch(`data/hist/index.json?t=${Date.now()}`, {cache:"no-store"});
+    state.hist = r.ok ? await r.json() : [];
+  } catch { state.hist = []; }
   const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ["颱風", state.ty?.typhoon], ["降雨預報圖", state.ty?.maps]];
   for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
   const last = state.rain?.frames?.ok ? state.rain.frames.data.frames.at(-1) : null;
@@ -51,7 +55,7 @@ async function load() {
 }
 
 function render() {
-  for (const f of [renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNow, renderHourly, renderWeek, renderObs, renderMorning]) {
+  for (const f of [renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNow, renderWear, renderHourly, renderWeek, renderObs, renderMorning]) {
     try { f(); } catch (e) { $("diag").hidden = false; $("diag").textContent += `\n畫面錯誤 ${f.name}：${e.message}`; console.error(e); }
   }
 }
@@ -77,6 +81,29 @@ function renderNow() {
       <div><small>1 小時雨量 mm</small><b>${f1(r?.h1)}</b><small>${r ? esc(r.name)+"站" : NA}</small></div>
       <div><small>氣壓 hPa</small><b>${f1(s.pres)}</b></div>
     </div>`;
+}
+
+/* ---------- 出門準備（門檻為本頁自訂，依未來 12 小時鄉鎮預報） ---------- */
+function advice(at_, pops, winds) {
+  if (!at_.length) return null;
+  const lo = Math.min(...at_), hi = Math.max(...at_);
+  const tips = [lo < 12 ? "厚外套、保暖" : lo < 17 ? "穿外套" : lo < 22 ? "薄長袖或薄外套" : lo < 27 ? "短袖即可" : "輕薄透氣衣物"];
+  if (hi - lo >= 7) tips.push("溫差大，分層穿");
+  if (hi >= 32) tips.push("防曬、多補水");
+  const pop = pops.length ? Math.max(...pops) : null;
+  if (pop >= 70) tips.push("一定要帶雨具"); else if (pop >= 30) tips.push("帶雨具備用");
+  if (winds.length && Math.max(...winds) >= 8) tips.push("風大，注意防風");
+  return {lo, hi, pop, tips};
+}
+function renderWear() {
+  const d = state.fc?.hourly?.ok ? state.fc.hourly.data : null;
+  const from = Date.now(), to = from + 12*3600e3;
+  const vals = (el, key) => (d?.[el] || []).filter(r => Date.parse(r.end || r.t) > from && Date.parse(r.t) < to)
+    .map(r => r[key]).filter(v => v != null && v !== "" && !isNaN(+v)).map(Number);
+  const a = advice(vals("體感溫度","ApparentTemperature"), vals("3小時降雨機率","ProbabilityOfPrecipitation"), vals("風速","WindSpeed"));
+  $("wear").hidden = !a;
+  if (a) $("wear").innerHTML = `<h2>出門準備</h2><div>${a.tips.map(esc).join("・")}</div>
+    <p class="src">未來 12 小時體感 ${a.lo}–${a.hi}°${a.pop == null ? "" : `，降雨機率最高 ${a.pop}%`}。建議門檻為本頁自訂。</p>`;
 }
 
 /* ---------- 逐時 ---------- */
@@ -170,12 +197,42 @@ const SCALES = {
 };
 SCALES.feel = SCALES.temp;
 let map, dots, labels;
+/* 回看時：站名座標用目前清單，數值換成快照 */
+function fromSnap(sec, kind) {
+  const keys = state.snap[kind+"Keys"], rows = state.snap[kind];
+  return (sec?.data || []).filter(s => rows[s.id]).map(s => ({...s, ...Object.fromEntries(keys.map((k,i) => [k, rows[s.id][i]]))}));
+}
+const obsStations = () => state.snap ? fromSnap(state.obs?.weather, "weather") : stations();
+const obsRains = () => state.snap ? fromSnap(state.obs?.rain, "rain") : rains();
+/* 回看清單不含目前這個小時（就是「目前」） */
+const pastHours = () => state.hist.filter(h => h.t.slice(0,13) < (state.obs?.built ? `${parts(state.obs.built).day}T${String(parts(state.obs.built).h).padStart(2,"0")}` : "9"));
+let want = null;
+async function pickHour(file) {
+  want = file;
+  if (!file) { state.snap = null; return renderObs(); }
+  try {
+    const r = await fetch(`data/hist/${file}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const snap = await r.json();
+    if (want !== file) return;
+    state.snap = {...snap, file};
+  } catch (e) { $("ttime").textContent = `讀不到（${e.message}）`; return; }
+  renderObs();
+}
+function stepHour(d) {
+  const list = pastHours(), i = want ? list.findIndex(h => h.file === want) : list.length;
+  const j = Math.max(0, i + d);
+  if (list.length) pickHour(j >= list.length ? null : list[j].file);
+}
+$("tprev").onclick = () => stepHour(-1);
+$("tnext").onclick = () => stepHour(1);
+$("tnow").onclick = () => pickHour(null);
 function points() {
   const el = state.el;
-  if (el === "rain") return rains().filter(s => s[state.range] != null).map(s => ({s, v:s[state.range], text:f1(s[state.range])}));
-  if (el === "feel") return stations().map(s => ({s, v:feels(s)})).filter(p => p.v != null).map(p => ({...p, text:p.v.toFixed(1)+"°"}));
+  if (el === "rain") return obsRains().filter(s => s[state.range] != null).map(s => ({s, v:s[state.range], text:f1(s[state.range])}));
+  if (el === "feel") return obsStations().map(s => ({s, v:feels(s)})).filter(p => p.v != null).map(p => ({...p, text:p.v.toFixed(1)+"°"}));
   const key = el === "wind" ? state.wind : el;
-  return stations().filter(s => s[key] != null).map(s => ({s, v:s[key],
+  return obsStations().filter(s => s[key] != null).map(s => ({s, v:s[key],
     text: el === "wx" ? s.wx : el === "temp" ? s.temp.toFixed(1)+"°" : el === "rh" ? Math.round(s.rh)+"%" : (+s[key]).toFixed(1)}));
 }
 function color(v) {
@@ -197,12 +254,15 @@ function renderObs() {
   if (sub) chips("subchips", sub[0], state[sub[1]], k => { state[sub[1]] = k; renderObs(); });
   $("legend").innerHTML = SCALES[state.el].map(x => `<span><i style="background:${x[1]}"></i>${esc(x[2])}</span>`).join("");
 
+  const list0 = pastHours();
+  $("tline").hidden = !list0.length && !state.snap;
+  $("ttime").textContent = state.snap ? stamp(state.snap.t) : "目前";
   const pts = points();
   const list = [...pts].sort((a,b) => a.s.km - b.s.km).slice(0,8);
   $("near").innerHTML = list.length ? list.map(p => `<div class="row"><span>${esc(p.s.name)} <small>${esc(p.s.town)}・${p.s.km} km・${parts(p.s.time).hm}</small></span><b>${esc(p.text)}</b></div>`).join("") : NA;
   const sec = state.el === "rain" ? state.obs?.rain : state.obs?.weather;
-  const old = (sec?.data || []).filter(s => !fresh(s)).length;
-  $("osrc").textContent = sec?.ok ? `共 ${pts.length} 站有值，抓取 ${stamp(sec.fetched)}。${old ? `另有 ${old} 站觀測超過 3 小時，未顯示。` : ""}${state.el === "feel" ? "體感為本頁用氣溫、濕度、風速換算，不含日照。" : ""}` : "";
+  const old = state.snap ? 0 : (sec?.data || []).filter(s => !fresh(s)).length;
+  $("osrc").textContent = sec?.ok ? `共 ${pts.length} 站有值，${state.snap ? `回看 ${stamp(state.snap.t)} 的快照` : `抓取 ${stamp(sec.fetched)}`}。${old ? `另有 ${old} 站觀測超過 3 小時，未顯示。` : ""}${state.el === "feel" ? "體感為本頁用氣溫、濕度、風速換算，不含日照。" : ""}` : "";
 
   if (!map) return;
   dots.clearLayers();

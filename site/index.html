@@ -18,6 +18,7 @@
   <section id="morning" class="card" hidden></section>
   <section id="rainline" class="card rainline"></section>
   <section id="now" class="hero"></section>
+  <section id="wear" class="card" hidden></section>
   <section class="card">
     <h2>逐時預報</h2>
     <div class="chips" id="hchips"></div>
@@ -61,6 +62,12 @@
 <main id="obs" hidden>
   <div class="chips" id="echips"></div>
   <div class="chips" id="subchips"></div>
+  <div class="player" id="tline" hidden>
+    <button id="tprev" class="pill" aria-label="往前一小時">◀</button>
+    <b id="ttime"></b>
+    <button id="tnext" class="pill" aria-label="往後一小時">▶</button>
+    <button id="tnow" class="pill">目前</button>
+  </div>
   <div id="map" class="map"></div>
   <div id="legend" class="legend"></div>
   <section class="card">

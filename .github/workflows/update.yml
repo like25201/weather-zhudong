@@ -47,6 +47,23 @@ jobs:
         continue-on-error: true
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      # 觀測回看用的每小時快照
+      - uses: actions/cache/restore@v6
+        with:
+          path: history
+          key: history-${{ github.run_id }}
+          restore-keys: history-
+        continue-on-error: true
+      - id: history
+        if: steps.fetch.outcome == 'success'
+        run: python scripts/history.py site/data history >> "$GITHUB_OUTPUT"
+        continue-on-error: true
+        timeout-minutes: 2
+      - uses: actions/cache/save@v6
+        if: steps.history.outputs.saved == 'true'
+        with:
+          path: history
+          key: history-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/cache/restore@v6
         with:
           path: |

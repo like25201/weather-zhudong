@@ -4,3 +4,4 @@ __pycache__/
 notify-state.json
 accuracy.json
 morning/
+history/
