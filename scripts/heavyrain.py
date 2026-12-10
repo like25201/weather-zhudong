@@ -7,7 +7,7 @@ import json, math, uuid
 import notify
 from datetime import datetime, timedelta
 
-DBZ_MIN = 40            # 強回波門檻（約每小時 10 毫米上下，Marshall–Palmer 估算）
+DBZ_MIN = 35            # 強回波門檻（約每小時 5 毫米上下，Marshall–Palmer 估算；12/10 實測 40 太嚴）
 MIN_CELLS = 3           # 同一縣市至少幾格（每格約 5 公里）達門檻才算
 MAX_KM = 8              # 格子離最近代表點超過這個距離就不歸任何縣市
 EVENT_GAP = timedelta(hours=3)   # 北到中都沒有強雨帶滿 3 小時，才算新的一波

@@ -41,7 +41,7 @@ class Counties(unittest.TestCase):
         self.assertEqual(top, 45.0)
 
     def test_weak_echo_not_counted(self):
-        counts, top = h.analyze(grid(band((24.8, 120.95)), v=39.9))
+        counts, top = h.analyze(grid(band((24.8, 120.95)), v=34.9))
         self.assertEqual((counts, top), ({}, None))
 
     def test_few_cells_not_a_band(self):
