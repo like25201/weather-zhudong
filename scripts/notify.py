@@ -8,7 +8,7 @@ MM_MIN = 3.0            # 10 公里內 1 小時預報最大雨量（對應 30 dB
 DBZ_CONFIRM = 15        # 預報雨量達標時，雷達至少要有這個回波才通知（雷達抓不到時只看預報）
 DRY_RESET = timedelta(hours=2)      # 準確度統計用：判定「新的一場雨／漏報」
 NEW_GAP = timedelta(minutes=30)     # 通知用：雨停超過這麼久再下，就當新的一場再通知
-ESC_STEP = 8                        # 同一場雨回波比上次通知再強這麼多 dBZ，才再通知一次（雨勢變強）
+ESC_STEP = 5                        # 同一場雨回波比上次通知再強這麼多 dBZ，才再通知一次（雨勢變強）
 DAILY_CAP = 6
 PUSH_URL = "https://api.line.me/v2/bot/message/push"
 NTFY_URL = "https://ntfy.sh/"

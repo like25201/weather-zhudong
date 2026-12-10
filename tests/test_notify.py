@@ -44,9 +44,9 @@ class T(unittest.TestCase):
 
     def test_escalation(self):
         m = lambda n: T0 + timedelta(minutes=n)
-        out, st = run([(m(0), 32, 0), (m(10), 39.9, 0), (m(20), 40, 0), (m(30), 47, 0), (m(40), 48, 0)])
-        self.assertEqual(out, [m(0), m(20), m(40)])   # 32→40 剛好升 8 通知；40→47 不夠；48 才夠
-        self.assertEqual(st["level"], 48)
+        out, st = run([(m(0), 32, 0), (m(10), 36.9, 0), (m(20), 37, 0), (m(30), 41.9, 0), (m(40), 42, 0)])
+        self.assertEqual(out, [m(0), m(20), m(40)])   # 32→37 剛好升 5 通知；37→41.9 不夠；42 才夠
+        self.assertEqual(st["level"], 42)
 
     def test_escalation_chain_and_message(self):
         m = lambda n: T0 + timedelta(minutes=n)
