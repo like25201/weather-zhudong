@@ -52,6 +52,7 @@ jobs:
           path: |
             notify-state.json
             accuracy.json
+            heavy-state.json
           key: notify-state-${{ github.run_id }}
           restore-keys: notify-state-
       - run: python scripts/radar.py site/data notify-state.json
@@ -61,11 +62,12 @@ jobs:
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
           SITE_URL: https://like25201.github.io/weather-zhudong/
       - uses: actions/cache/save@v6
-        if: always() && hashFiles('notify-state.json') != ''
+        if: always() && (hashFiles('notify-state.json') != '' || hashFiles('heavy-state.json') != '')
         with:
           path: |
             notify-state.json
             accuracy.json
+            heavy-state.json
           key: notify-state-${{ github.run_id }}-${{ github.run_attempt }}
       # 換地點用的各鄉鎮預報：放在下雨通知之後
       - uses: actions/cache/restore@v6

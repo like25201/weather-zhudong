@@ -6,6 +6,7 @@ from datetime import datetime
 
 import accuracy
 import fetch
+import heavyrain
 import notify
 
 FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/"
@@ -250,6 +251,12 @@ def main(outdir="site/data", state_path="notify-state.json"):
     radar = fetch.section(lambda: radar_section(get("回波格點", "O-A0059-001"), now, diag))
     qpf = fetch.section(lambda: qpf_section(get("1小時預報", "F-B0046-001"), now, diag))
     alert = run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
+    try:                 # 大雨雨帶提醒（北到中）：失敗不能擋住其他通知與部署
+        heavyrain.run(coarse_section(texts["回波格點"], now, False),
+                      os.path.join(os.path.dirname(state_path) or ".", "heavy-state.json"),
+                      os.environ, now, notify.push)
+    except Exception as e:
+        print("大雨雨帶判斷失敗", type(e).__name__)
     try:
         accuracy.run(outdir, os.path.join(os.path.dirname(state_path), "accuracy.json"),
                      os.environ.get("SITE_URL"), now, alert)
