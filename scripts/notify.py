@@ -6,7 +6,9 @@ from datetime import datetime, timedelta
 DBZ_MIN = 30            # 10 公里內最大回波
 MM_MIN = 3.0            # 10 公里內 1 小時預報最大雨量（對應 30 dBZ 的估計值）
 DBZ_CONFIRM = 15        # 預報雨量達標時，雷達至少要有這個回波才通知（雷達抓不到時只看預報）
-DRY_RESET = timedelta(hours=2)
+DRY_RESET = timedelta(hours=2)      # 準確度統計用：判定「新的一場雨／漏報」
+NEW_GAP = timedelta(minutes=30)     # 通知用：雨停超過這麼久再下，就當新的一場再通知
+ESC_STEP = 8                        # 同一場雨回波比上次通知再強這麼多 dBZ，才再通知一次（雨勢變強）
 DAILY_CAP = 6
 PUSH_URL = "https://api.line.me/v2/bot/message/push"
 NTFY_URL = "https://ntfy.sh/"
@@ -15,7 +17,8 @@ NTFY_URL = "https://ntfy.sh/"
 def decide(state, now, dbz, mm):
     """回傳 (是否要推播, 新狀態)。dbz / mm 為 None 表示抓不到。now 需含 +08:00。
     推播成功後呼叫 sent()；失敗就存回傳的狀態，下一輪會再試。"""
-    s = {"last_wet": None, "handled": False, "day": None, "count": 0, **(state or {})}
+    s = {"last_wet": None, "handled": False, "day": None, "count": 0, "level": None, "escalate": False,
+         **(state or {})}
     today = now.date().isoformat()
     if s["day"] != today:
         s["day"], s["count"] = today, 0
@@ -24,24 +27,35 @@ def decide(state, now, dbz, mm):
     wet = radar_wet or qpf_wet
     if not wet:
         return False, s
-    if not s["last_wet"] or now - datetime.fromisoformat(s["last_wet"]) >= DRY_RESET:
-        s["handled"] = False            # 新的一場雨
+    if not s["last_wet"] or now - datetime.fromisoformat(s["last_wet"]) >= NEW_GAP:
+        s["handled"], s["level"], s["escalate"] = False, None, False   # 新的一場雨
         s["retry_key"] = str(uuid.uuid4())
     s["last_wet"] = now.isoformat(timespec="seconds")
     if s["handled"]:
-        return False, s
+        # 同一場雨變強：回波比上次通知時再高 ESC_STEP dBZ 才再通知（雷達沒資料就不判斷）
+        if dbz is None or s["level"] is None or dbz < s["level"] + ESC_STEP or s["count"] >= DAILY_CAP:
+            return False, s
+        if not s["escalate"] or s.get("esc_dbz") != dbz:
+            s["retry_key"] = str(uuid.uuid4())
+        s["escalate"], s["esc_dbz"] = True, dbz
+        return True, s
     if s["count"] >= DAILY_CAP:
         s["handled"] = True             # 超過上限：這場雨放棄，跨日後不補發
         return False, s
+    s["esc_dbz"] = dbz
     return True, s
 
 
 def sent(state):
-    return {**state, "handled": True, "count": state["count"] + 1}
+    lvl = state.get("esc_dbz")
+    if lvl is None:
+        lvl = state.get("level")
+    return {**state, "handled": True, "count": state["count"] + 1, "level": lvl, "escalate": False}
 
 
-def message(now, dbz, mm):
-    lines = [f"快下雨了｜竹東 10 公里內（{now:%m/%d %H:%M}）"]
+def message(now, dbz, mm, escalate=False):
+    head = "雨勢變強" if escalate else "快下雨了"
+    lines = [f"{head}｜竹東 10 公里內（{now:%m/%d %H:%M}）"]
     if dbz is not None and dbz >= DBZ_MIN:
         lines.append(f"雷達回波最大 {dbz:.0f} dBZ")
     if mm is not None and mm >= MM_MIN:

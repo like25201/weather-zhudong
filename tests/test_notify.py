@@ -36,8 +36,41 @@ class T(unittest.TestCase):
         self.assertEqual(run(ev)[0], [h(0)])
 
     def test_dry_reset(self):
-        self.assertEqual(run([(h(0), 40, 0), (h(1.9), 40, 0)])[0], [h(0)])
+        m = lambda n: T0 + timedelta(minutes=n)
+        # 雨停不到 30 分又下 → 還是同一場；停超過 30 分再下 → 新的一場再通知
+        self.assertEqual(run([(m(0), 40, 0), (m(10), 0, 0), (m(25), 40, 0)])[0], [m(0)])
+        self.assertEqual(run([(m(0), 40, 0), (m(10), 40, 0), (m(20), 0, 0), (m(50), 0, 0), (m(60), 40, 0)])[0], [m(0), m(60)])
         self.assertEqual(run([(h(0), 40, 0), (h(1), 0, 0), (h(2), 40, 0)])[0], [h(0), h(2)])
+
+    def test_escalation(self):
+        m = lambda n: T0 + timedelta(minutes=n)
+        out, st = run([(m(0), 32, 0), (m(10), 39.9, 0), (m(20), 40, 0), (m(30), 47, 0), (m(40), 48, 0)])
+        self.assertEqual(out, [m(0), m(20), m(40)])   # 32→40 剛好升 8 通知；40→47 不夠；48 才夠
+        self.assertEqual(st["level"], 48)
+
+    def test_escalation_chain_and_message(self):
+        m = lambda n: T0 + timedelta(minutes=n)
+        out, st = run([(m(0), 31, 0), (m(10), 40, 0), (m(20), 48, 0), (m(30), 40, 0)])
+        self.assertEqual(out, [m(0), m(10), m(20)])
+        go, s = notify.decide(None, m(0), 31, 0)
+        self.assertFalse(s["escalate"])
+        s = notify.sent(s)
+        go, s = notify.decide(s, m(10), 40, 0)
+        self.assertTrue(go and s["escalate"])
+        self.assertTrue(notify.message(m(10), 40, 0, True).startswith("雨勢變強"))
+        self.assertTrue(notify.message(m(0), 31, 0).startswith("快下雨了"))
+
+    def test_escalation_failed_push_retries_and_cap(self):
+        m = lambda n: T0 + timedelta(minutes=n)
+        _, s = notify.decide(None, m(0), 31, 0)
+        s = notify.sent(s)
+        go, s = notify.decide(s, m(10), 40, 0)
+        k = s["retry_key"]
+        go2, s2 = notify.decide(s, m(20), 40, 0)      # 沒呼叫 sent()：重試、同一把 key
+        self.assertTrue(go2)
+        self.assertEqual(s2["retry_key"], k)
+        s3 = {**notify.sent(s2), "count": notify.DAILY_CAP}
+        self.assertFalse(notify.decide(s3, m(30), 60, 0)[0])
 
     def test_daily_cap_and_next_day(self):
         ev = [(h(i * 2), 40, 0) for i in range(8)]           # 08:00 起每 2 小時一場

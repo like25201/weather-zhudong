@@ -225,7 +225,7 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push):
     print(f"通知判斷 回波={dbz} dBZ 預報雨量={mm} mm 符合條件={go}（門檻 {notify.DBZ_MIN} dBZ／{notify.MM_MIN} mm）")
     pushed = False
     if go and notify.can_send(env):
-        if notify.send(env, notify.message(now, dbz, mm), state["retry_key"], line=push):
+        if notify.send(env, notify.message(now, dbz, mm, state.get("escalate", False)), state["retry_key"], line=push):
             state = notify.sent(state)
             pushed = True
             print("已推播")
