@@ -15,6 +15,7 @@ RADIUS_KM = 10          # 通知範圍
 TOWN_KM = 3             # 首頁「竹東會不會下雨」取樣範圍
 MAP_KM = 80             # 網頁地圖顯示預報雨區的範圍
 STALE_MIN = 40          # 超過就視為沒資料
+NOTIFY_TIMEOUT = 30     # 通知階段單檔下載上限（秒）
 FRAMES = 12             # 回放張數（10 分鐘一張）
 # 格點是 TWD67，轉 WGS84 的平均偏移
 DLON, DLAT = 0.0081, -0.0018
@@ -28,9 +29,15 @@ def download(url, timeout=90):
         raise RuntimeError(f"下載失敗 {getattr(e, 'code', type(e).__name__)}")
 
 
-def file_text(dataset, key):
+def file_text(dataset, key, timeout=90, tries=1):
     q = urllib.parse.urlencode({"Authorization": key, "downloadType": "WEB", "format": "JSON"})
-    return download(FILEAPI + dataset + "?" + q).decode("utf-8-sig", "replace")
+    for n in range(tries):
+        try:
+            return download(FILEAPI + dataset + "?" + q, timeout).decode("utf-8-sig", "replace")
+        except RuntimeError as e:
+            if n == tries - 1:
+                raise
+            print(f"{dataset} 第 {n + 1} 次下載失敗（{e}），再試一次")
 
 
 def field(text, name, pattern=r"-?[0-9][0-9T:+.\-]*"):
@@ -246,8 +253,18 @@ def main(outdir="site/data", state_path="notify-state.json", phase="all"):
     diag = {}
     texts = {}
 
+    raw_dir = os.path.dirname(state_path) or "."
+
     def get(name, dataset):
-        texts[name] = file_text(dataset, key)
+        raw = os.path.join(raw_dir, f"raw-{dataset}.txt")
+        if phase == "rest" and os.path.exists(raw):          # 通知階段剛抓過，直接用，不再打一次 API
+            with open(raw, encoding="utf-8") as f:
+                texts[name] = f.read()
+        else:                                                # 通知階段要快：單檔 30 秒上限、失敗再試一次
+            texts[name] = file_text(dataset, key, *((NOTIFY_TIMEOUT, 2) if phase == "notify" else ()))
+            if phase == "notify":
+                with open(raw, "w", encoding="utf-8") as f:
+                    f.write(texts[name])
         return log_times(name, texts[name])
     radar = fetch.section(lambda: radar_section(get("回波格點", "O-A0059-001"), now, diag))
     qpf = fetch.section(lambda: qpf_section(get("1小時預報", "F-B0046-001"), now, diag))

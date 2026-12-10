@@ -99,7 +99,7 @@ class R(unittest.TestCase):
         sent = []
         saved = (radar.datetime, radar.file_text, radar.notify.send, dict(os.environ))
         radar.datetime = FakeDT
-        radar.file_text = lambda dataset, key: grid(5.0, spot=(fetch.HOME[0], fetch.HOME[1], 45.0)) if dataset in ("O-A0059-001", "F-B0046-001") else "{}"
+        radar.file_text = lambda dataset, key, *a: grid(5.0, spot=(fetch.HOME[0], fetch.HOME[1], 45.0)) if dataset in ("O-A0059-001", "F-B0046-001") else "{}"
         radar.notify.send = lambda env, text, key, line=None, ntfy=None: sent.append(text) or True
         os.environ.update({"CWA_API_KEY": "k", "NTFY_TOPIC": "t"})
         os.environ.pop("SITE_URL", None)
@@ -118,6 +118,25 @@ class R(unittest.TestCase):
             radar.datetime, radar.file_text, radar.notify.send = saved[:3]
             os.environ.clear()
             os.environ.update(saved[3])
+
+    def test_file_text_retries_once(self):
+        calls = []
+        def fake(url, timeout=90):
+            calls.append(timeout)
+            if len(calls) == 1:
+                raise RuntimeError("下載失敗 timeout")
+            return b"ok"
+        saved = radar.download
+        radar.download = fake
+        try:
+            self.assertEqual(radar.file_text("X", "k", 30, 2), "ok")
+            self.assertEqual(calls, [30, 30])
+            calls.clear()
+            with self.assertRaises(RuntimeError):
+                radar.file_text("X", "k")                       # 預設只試一次
+            self.assertEqual(calls, [90])
+        finally:
+            radar.download = saved
 
     def test_frames(self):
         meta = json.dumps({"parameterSet": {"LongitudeRange": "118.0-124.0", "LatitudeRange": "20.5-26.5"},
