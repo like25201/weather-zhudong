@@ -230,7 +230,8 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push):
     except (OSError, ValueError):
         state = None
     go, state = notify.decide(state, now, dbz, mm)
-    print(f"通知判斷 回波={dbz} dBZ 預報雨量={mm} mm 符合條件={go}（門檻 {notify.DBZ_MIN} dBZ／{notify.MM_MIN} mm）")
+    print(f"通知判斷 回波={dbz} dBZ 預報雨量={mm} mm 符合條件={go}（門檻 {notify.DBZ_MIN} dBZ／{notify.MM_MIN} mm）"
+          f" 狀態：已通知這場雨={state.get('handled')} 上次通知回波={state.get('level')} 上次有雨={state.get('last_wet')} 今日已通知={state.get('count')} 則")
     pushed = False
     if go and notify.can_send(env):
         if notify.send(env, notify.message(now, dbz, mm, state.get("escalate", False)), state["retry_key"], line=push):
