@@ -8,6 +8,7 @@ import accuracy
 import fetch
 import heavyrain
 import notify
+import nowcast
 
 FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/"
 RADIUS_KM = 10          # 通知範圍
@@ -236,7 +237,8 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push):
     return {"key": accuracy.key_of(state["retry_key"]), "dbz": dbz, "mm": mm, "pushed": pushed} if go else None
 
 
-def main(outdir="site/data", state_path="notify-state.json"):
+def main(outdir="site/data", state_path="notify-state.json", phase="all"):
+    """phase: all＝全做；notify＝只做判斷與通知（要最快送出）；rest＝其餘（通知結果取自 notify 階段）。"""
     key = os.environ.get("CWA_API_KEY", "").strip()
     if not key:
         sys.exit("缺少環境變數 CWA_API_KEY")
@@ -249,13 +251,25 @@ def main(outdir="site/data", state_path="notify-state.json"):
         return log_times(name, texts[name])
     radar = fetch.section(lambda: radar_section(get("回波格點", "O-A0059-001"), now, diag))
     qpf = fetch.section(lambda: qpf_section(get("1小時預報", "F-B0046-001"), now, diag))
-    alert = run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
-    try:                 # 大雨雨帶提醒（北到中）：失敗不能擋住其他通知與部署
-        heavyrain.run(coarse_section(texts["回波格點"], now, False),
-                      os.path.join(os.path.dirname(state_path) or ".", "heavy-state.json"),
-                      os.environ, now, notify.push)
-    except Exception as e:
-        print("大雨雨帶判斷失敗", type(e).__name__)
+    alert_path = os.path.join(os.path.dirname(state_path) or ".", "notify-alert.json")
+    if phase == "rest":                  # 通知已在 notify 階段送出，這裡只讀結果給準確度紀錄用
+        try:
+            with open(alert_path, encoding="utf-8") as f:
+                alert = json.load(f)
+        except (OSError, ValueError):
+            alert = None
+    else:
+        alert = run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
+        with open(alert_path, "w", encoding="utf-8") as f:
+            json.dump(alert, f)
+        try:             # 大雨雨帶提醒（北到中）：失敗不能擋住其他通知與部署
+            heavyrain.run(coarse_section(texts["回波格點"], now, False),
+                          os.path.join(os.path.dirname(state_path) or ".", "heavy-state.json"),
+                          os.environ, now, notify.push)
+        except Exception as e:
+            print("大雨雨帶判斷失敗", type(e).__name__)
+        if phase == "notify":
+            return
     try:
         accuracy.run(outdir, os.path.join(os.path.dirname(state_path), "accuracy.json"),
                      os.environ.get("SITE_URL"), now, alert)
@@ -267,6 +281,12 @@ def main(outdir="site/data", state_path="notify-state.json"):
         print(n, "OK" if s["ok"] else "失敗 " + s["error"])
     print("格點統計", diag)
     os.makedirs(outdir, exist_ok=True)
+    try:                 # 0～3 小時雷達外推（原型）：失敗不能影響其他資料
+        nowcast.run(parse_grid(texts["回波格點"]), DLAT, DLON,
+                    os.path.join(os.path.dirname(state_path) or ".", "nowcast-state.json"),
+                    os.path.join(outdir, "nowcast.json"), fetch.HOME, now)
+    except Exception as e:
+        print("極短時外推失敗", type(e).__name__)
     def coarse(k, strict):
         if k not in texts:
             raise ValueError("原始資料未取得")

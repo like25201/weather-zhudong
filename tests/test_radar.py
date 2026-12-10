@@ -91,6 +91,34 @@ class R(unittest.TestCase):
             radar.run_notify(wet, bad, p, env, NOW + timedelta(minutes=10), push)
             self.assertEqual(len(sent), 1)
 
+    def test_phases_notify_once_then_rest_reads_result(self):
+        class FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return NOW
+        sent = []
+        saved = (radar.datetime, radar.file_text, radar.notify.send, dict(os.environ))
+        radar.datetime = FakeDT
+        radar.file_text = lambda dataset, key: grid(5.0, spot=(fetch.HOME[0], fetch.HOME[1], 45.0)) if dataset in ("O-A0059-001", "F-B0046-001") else "{}"
+        radar.notify.send = lambda env, text, key, line=None, ntfy=None: sent.append(text) or True
+        os.environ.update({"CWA_API_KEY": "k", "NTFY_TOPIC": "t"})
+        os.environ.pop("SITE_URL", None)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                out, st = os.path.join(d, "data"), os.path.join(d, "notify-state.json")
+                radar.main(out, st, "notify")
+                self.assertEqual(len(sent), 1)
+                self.assertFalse(os.path.exists(os.path.join(out, "rain.json")))   # notify 階段不寫其餘資料
+                alert = json.load(open(os.path.join(d, "notify-alert.json"), encoding="utf-8"))
+                self.assertTrue(alert["pushed"])
+                radar.main(out, st, "rest")
+                self.assertEqual(len(sent), 1)                                     # 不會重複通知
+                self.assertTrue(os.path.exists(os.path.join(out, "rain.json")))
+        finally:
+            radar.datetime, radar.file_text, radar.notify.send = saved[:3]
+            os.environ.clear()
+            os.environ.update(saved[3])
+
     def test_frames(self):
         meta = json.dumps({"parameterSet": {"LongitudeRange": "118.0-124.0", "LatitudeRange": "20.5-26.5"},
                            "ProductURL": "https://x/a.png", "DateTime": T})

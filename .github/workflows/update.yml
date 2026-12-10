@@ -6,6 +6,10 @@ on:
         description: 發一則 LINE 測試訊息
         type: boolean
         default: false
+      probe:
+        description: 一次性診斷：列出氣象署降雨預報相關資料集（只印清單，不改畫面）
+        type: boolean
+        default: false
       morning:
         description: 早報（auto=照排程、preview=只產圖、send=立刻傳 LINE）
         type: choice
@@ -34,6 +38,25 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            notify-state.json
+            accuracy.json
+            heavy-state.json
+            nowcast-state.json
+          key: notify-state-${{ github.run_id }}
+          restore-keys: notify-state-
+      - name: 下雨判斷與通知（最優先，不等測試與其他資料）
+        run: python scripts/radar.py site/data notify-state.json notify
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SITE_URL: https://like25201.github.io/weather-zhudong/
       - run: python -m unittest discover -s tests
       - name: LINE 測試推播
         if: ${{ inputs.test_line == true }}
@@ -42,21 +65,21 @@ jobs:
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      - name: 資料集診斷
+        if: ${{ inputs.probe == true }}
+        run: python scripts/probe.py
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
       - id: fetch
         run: python scripts/fetch.py site/data
         timeout-minutes: 4           # 卡住或失敗都不能擋住後面的通知
         continue-on-error: true
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
-      - uses: actions/cache/restore@v6
-        with:
-          path: |
-            notify-state.json
-            accuracy.json
-            heavy-state.json
-          key: notify-state-${{ github.run_id }}
-          restore-keys: notify-state-
-      - run: python scripts/radar.py site/data notify-state.json
+      - name: 雷達其餘處理（準確度、回放圖、外推；通知已在前面送出）
+        run: python scripts/radar.py site/data notify-state.json rest
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
@@ -64,12 +87,13 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           SITE_URL: https://like25201.github.io/weather-zhudong/
       - uses: actions/cache/save@v6
-        if: always() && (hashFiles('notify-state.json') != '' || hashFiles('heavy-state.json') != '')
+        if: always() && (hashFiles('notify-state.json') != '' || hashFiles('heavy-state.json') != '' || hashFiles('nowcast-state.json') != '')
         with:
           path: |
             notify-state.json
             accuracy.json
             heavy-state.json
+            nowcast-state.json
           key: notify-state-${{ github.run_id }}-${{ github.run_attempt }}
       # 換地點用的各鄉鎮預報：放在下雨通知之後
       - uses: actions/cache/restore@v6
