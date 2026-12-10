@@ -9,6 +9,7 @@ DBZ_CONFIRM = 15        # 預報雨量達標時，雷達至少要有這個回波
 DRY_RESET = timedelta(hours=2)
 DAILY_CAP = 6
 PUSH_URL = "https://api.line.me/v2/bot/message/push"
+NTFY_URL = "https://ntfy.sh/"
 
 
 def decide(state, now, dbz, mm):
@@ -67,15 +68,60 @@ def push(token, user_id, text, retry_key, opener=urllib.request.urlopen):
     return False
 
 
-def send_test(env=os.environ, sender=push):
-    """手動確認 LINE 設定用；只傳一則給自己。"""
+def push_ntfy(topic, text, click=None, opener=urllib.request.urlopen):
+    """ntfy 文字推播（JSON 發佈，中文與表情符號都安全）。成功回 True。主題名稱等同密碼，錯誤訊息不印它。
+    第一行當標題、其餘當內文。"""
+    title, _, body = text.partition("\n")
+    msg = {"topic": topic, "title": title, "message": body or title}
+    if click:
+        msg["click"] = click
+    req = urllib.request.Request(NTFY_URL, method="POST", data=json.dumps(msg).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with opener(req, timeout=30) as r:
+            return r.status == 200
+    except urllib.error.HTTPError as e:
+        print(f"ntfy 推播失敗 HTTP {e.code}")
+    except Exception as e:
+        print(f"ntfy 推播失敗 {type(e).__name__}")
+    return False
+
+
+def can_send(env):
+    """有設定 ntfy 或 LINE 任一個就能送文字通知。"""
+    return bool(env.get("NTFY_TOPIC", "").strip() or (env.get("LINE_TOKEN", "").strip() and env.get("LINE_USER_ID", "").strip()))
+
+
+def send(env, text, retry_key, line=push, ntfy=push_ntfy):
+    """文字通知：先走 ntfy（不佔 LINE 每月則數）；ntfy 沒設定或失敗，才用 LINE 補。成功回 True。"""
+    topic = env.get("NTFY_TOPIC", "").strip()
     token, user = env.get("LINE_TOKEN", "").strip(), env.get("LINE_USER_ID", "").strip()
-    missing = [n for n, v in (("LINE_TOKEN", token), ("LINE_USER_ID", user)) if not v]
-    if missing:
-        sys.exit("缺少 secrets：" + "、".join(missing))
-    if not sender(token, user, "天氣預測｜測試訊息\n收到這則代表 LINE 通知設定成功。", str(uuid.uuid4())):
+    if topic:
+        if ntfy(topic, text, click=env.get("SITE_URL", "").strip() or None):
+            return True
+        print("ntfy 失敗，改用 LINE 補送" if (token and user) else "ntfy 失敗，且沒有 LINE 可補送")
+    if token and user:
+        return line(token, user, text, retry_key)
+    return False
+
+
+def send_test(env=os.environ, sender=push, ntfy=push_ntfy):
+    """手動確認通知設定用；每個有設定的管道各傳一則給自己。"""
+    token, user = env.get("LINE_TOKEN", "").strip(), env.get("LINE_USER_ID", "").strip()
+    topic = env.get("NTFY_TOPIC", "").strip()
+    if not topic and not (token and user):
+        sys.exit("缺少 secrets：NTFY_TOPIC，或 LINE_TOKEN＋LINE_USER_ID")
+    ok = True
+    if topic:
+        good = ntfy(topic, "天氣預測｜測試訊息\n收到這則代表 ntfy 通知設定成功。")
+        print("ntfy 測試", "已送出" if good else "失敗")
+        ok = ok and good
+    if token and user:
+        good = sender(token, user, "天氣預測｜測試訊息\n收到這則代表 LINE 通知設定成功。", str(uuid.uuid4()))
+        print("LINE 測試", "已送出" if good else "失敗")
+        ok = ok and good
+    if not ok:
         sys.exit("測試推播失敗")
-    print("測試推播已送出")
 
 
 if __name__ == "__main__":

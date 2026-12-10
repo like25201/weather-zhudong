@@ -223,15 +223,14 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push):
         state = None
     go, state = notify.decide(state, now, dbz, mm)
     print(f"通知判斷 回波={dbz} dBZ 預報雨量={mm} mm 符合條件={go}（門檻 {notify.DBZ_MIN} dBZ／{notify.MM_MIN} mm）")
-    token, user = env.get("LINE_TOKEN", "").strip(), env.get("LINE_USER_ID", "").strip()
     pushed = False
-    if go and token and user:
-        if push(token, user, notify.message(now, dbz, mm), state["retry_key"]):
+    if go and notify.can_send(env):
+        if notify.send(env, notify.message(now, dbz, mm), state["retry_key"], line=push):
             state = notify.sent(state)
             pushed = True
             print("已推播")
     elif go:
-        print("符合通知條件，但 LINE secrets 未設定")
+        print("符合通知條件，但 ntfy／LINE secrets 都未設定")
     with open(state_path, "w", encoding="utf-8") as f:
         json.dump(state, f)
     return {"key": accuracy.key_of(state["retry_key"]), "dbz": dbz, "mm": mm, "pushed": pushed} if go else None

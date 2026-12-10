@@ -1,4 +1,4 @@
-import os, sys, unittest, urllib.error
+import json, os, sys, unittest, urllib.error
 from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import notify
@@ -79,3 +79,63 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NtfyTests(unittest.TestCase):
+    def test_push_ntfy_sends_json_with_title_and_click(self):
+        seen = {}
+
+        class R:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def opener(req, timeout):
+            seen["body"] = json.loads(req.data.decode("utf-8"))
+            seen["url"] = req.full_url
+            return R()
+        self.assertTrue(notify.push_ntfy("secret-topic", "標題 ⚠️\n內文第一行\n第二行", click="https://x/", opener=opener))
+        self.assertEqual(seen["url"], "https://ntfy.sh/")
+        self.assertEqual(seen["body"], {"topic": "secret-topic", "title": "標題 ⚠️", "message": "內文第一行\n第二行", "click": "https://x/"})
+
+    def test_push_ntfy_failure_does_not_print_topic(self):
+        import io, contextlib
+        def opener(req, timeout):
+            raise urllib.error.HTTPError(req.full_url, 429, "x", {}, io.BytesIO())
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertFalse(notify.push_ntfy("secret-topic", "a\nb", opener=opener))
+        self.assertNotIn("secret-topic", buf.getvalue())
+        self.assertIn("429", buf.getvalue())
+
+    def test_send_prefers_ntfy_and_skips_line(self):
+        calls = []
+        env = {"NTFY_TOPIC": "t", "LINE_TOKEN": "k", "LINE_USER_ID": "u"}
+        ok = notify.send(env, "x\ny", "key", line=lambda *a: calls.append("line") or True,
+                         ntfy=lambda *a, **k: calls.append("ntfy") or True)
+        self.assertTrue(ok)
+        self.assertEqual(calls, ["ntfy"])
+
+    def test_send_falls_back_to_line_when_ntfy_fails(self):
+        calls = []
+        env = {"NTFY_TOPIC": "t", "LINE_TOKEN": "k", "LINE_USER_ID": "u"}
+        ok = notify.send(env, "x\ny", "key", line=lambda *a: calls.append("line") or True,
+                         ntfy=lambda *a, **k: calls.append("ntfy") or False)
+        self.assertTrue(ok)
+        self.assertEqual(calls, ["ntfy", "line"])
+
+    def test_send_without_ntfy_uses_line_as_before(self):
+        calls = []
+        ok = notify.send({"LINE_TOKEN": "k", "LINE_USER_ID": "u"}, "x", "key",
+                         line=lambda *a: calls.append("line") or True, ntfy=lambda *a, **k: calls.append("ntfy") or True)
+        self.assertTrue(ok)
+        self.assertEqual(calls, ["line"])
+
+    def test_send_ntfy_fails_and_no_line_returns_false(self):
+        self.assertFalse(notify.send({"NTFY_TOPIC": "t"}, "x", "key", ntfy=lambda *a, **k: False))
+        self.assertFalse(notify.send({}, "x", "key"))
+
+    def test_can_send(self):
+        self.assertTrue(notify.can_send({"NTFY_TOPIC": "t"}))
+        self.assertTrue(notify.can_send({"LINE_TOKEN": "k", "LINE_USER_ID": "u"}))
+        self.assertFalse(notify.can_send({"LINE_TOKEN": "k"}))

@@ -3,6 +3,8 @@
 縣市用代表點（鄉鎮中心）就近分派，不是精確邊界；離任何代表點超過 MAX_KM 的格子（海上、深山）不算。
 用法由 radar.py 呼叫；狀態檔 heavy-state.json（與快下雨通知分開）。"""
 import json, math, uuid
+
+import notify
 from datetime import datetime, timedelta
 
 DBZ_MIN = 40            # 強回波門檻（約每小時 10 毫米上下，Marshall–Palmer 估算）
@@ -110,13 +112,12 @@ def run(coarse, state_path, env, now, push):
     go, state = decide(state, now, hits)
     print(f"大雨雨帶判斷 各縣市強回波格數={counts} 最大={top} 通知={go}（門檻 {DBZ_MIN} dBZ／{MIN_CELLS} 格）")
     pushed = False
-    token, user = env.get("LINE_TOKEN", "").strip(), env.get("LINE_USER_ID", "").strip()
-    if go and token and user:
-        if push(token, user, message(now, hits, top), state["retry_key"]):
+    if go and notify.can_send(env):
+        if notify.send(env, message(now, hits, top), state["retry_key"], line=push):
             state, pushed = sent(state), True
             print("大雨雨帶已推播")
     elif go:
-        print("符合通知條件，但 LINE secrets 未設定")
+        print("符合通知條件，但 ntfy／LINE secrets 都未設定")
     with open(state_path, "w", encoding="utf-8") as f:
         json.dump(state, f)
     return pushed

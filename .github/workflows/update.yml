@@ -41,6 +41,7 @@ jobs:
         env:
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       - id: fetch
         run: python scripts/fetch.py site/data
         timeout-minutes: 4           # 卡住或失敗都不能擋住後面的通知
@@ -60,6 +61,7 @@ jobs:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
           LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           SITE_URL: https://like25201.github.io/weather-zhudong/
       - uses: actions/cache/save@v6
         if: always() && (hashFiles('notify-state.json') != '' || hashFiles('heavy-state.json') != '')
