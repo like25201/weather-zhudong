@@ -12,8 +12,8 @@ import notify
 START, FALLBACK, END = clock(5, 40), clock(6, 10), clock(8, 0)   # 開始、不再等雨量圖、放棄
 
 REGIONS = [("北～苗", ["臺北市", "新北市", "桃園市", "新竹市", "新竹縣", "苗栗縣"]),
-           ("中～嘉", ["臺中市", "彰化縣", "南投縣", "雲林縣", "嘉義市", "嘉義縣"]),
-           ("南高屏", ["臺南市", "高雄市", "屏東縣"]),
+           ("中～雲", ["臺中市", "彰化縣", "南投縣", "雲林縣"]),
+           ("嘉～屏", ["嘉義市", "嘉義縣", "臺南市", "高雄市", "屏東縣"]),
            ("基、宜", ["基隆市", "宜蘭縣"]),
            ("花、東", ["花蓮縣", "臺東縣"])]
 PERIODS = [(6, 12), (12, 18), (18, 24)]
@@ -41,7 +41,10 @@ def county_overview(data, day, county="新竹縣"):
     for r in data.get(county, {}).get("天氣預報綜合描述", []):
         t, text = r.get("t") or "", r.get("WeatherDescription")
         if t.startswith(day) and text:
-            return f"{county}：{text}"
+            # 氣溫以下方各區數字為準：原文是單一縣市的溫度，會和區域平均對不上，所以拿掉
+            text = re.sub(r"(?:溫度|氣溫)[^。]*。?", "", text).strip()
+            if text:
+                return f"{county}：{text}"
     return None
 
 
@@ -100,7 +103,7 @@ def font(size, weight="Regular"):
 
 INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
-UP = 90                                  # 上半部加高，讓雨量圖放大、地面圖下方放概況說明
+UP = 130                                 # 上半部加高，讓雨量圖放大、地面圖下方放概況說明（4 行）
 SW = 680                                 # 左側（地面圖）寬度
 SURF_K = SW / 744                        # 相對舊版 744 寬的縮放
 SURF_H = round(610 * SURF_K)             # 地面圖高度（維持原長寬比）
@@ -110,9 +113,9 @@ RAIN_RATIO, RAIN_CROP = 0.83, (0.295, 0.12, 0.90, 0.955)
 # 氣象署原圖上要蓋掉的部分（比例）：離島小框、數字色階、單位字樣
 RAIN_BLANK = [(0.0, 0.11, 0.41, 0.45), (0.835, 0.45, 1.0, 0.945), (0.74, 0.935, 1.0, 0.975)]
 # 色階由弱到強（沿用氣象署用色），文字標在對應色塊旁
-SCALE = ["#C2C2C2", "#9BFFFF", "#00CFFF", "#0198FF", "#0165FF", "#309901", "#32FF00", "#F8FF00", "#FFCB00",
+SCALE = ["#9BFFFF", "#00CFFF", "#0198FF", "#0165FF", "#309901", "#32FF00", "#F8FF00", "#FFCB00",
          "#FF9A00", "#FA0300", "#CC0003", "#A00000", "#98009A", "#C304CC", "#F805F3", "#FECBFF"]
-WORDS = [("微", 1), ("少", 4), ("中", 8), ("多", 11), ("強", 15)]
+WORDS = [("微", 0), ("少", 3), ("中", 7), ("多", 10), ("強", 14)]
 
 
 def icon(d, x, y, k):
@@ -257,9 +260,9 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None):
     if overview:
         d.text((16, 84 + SURF_H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
         top = 84 + SURF_H + 50
-        for line in wrap(d, overview, font(27), SW - 32, 3):
-            d.text((16, top), line, font=font(27), fill=INK2)
-            top += 36
+        for line in wrap(d, overview, font(25), SW - 32, 4):
+            d.text((16, top), line, font=font(25), fill=INK2)
+            top += 33
     w = 1080 / 5
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
