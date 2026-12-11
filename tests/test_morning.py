@@ -2,6 +2,11 @@ import json, os, sys, tempfile, unittest
 from datetime import datetime
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import fetch, morning
+try:
+    import PIL  # noqa
+    HAS_PIL = True
+except ImportError:
+    HAS_PIL = False
 
 at = lambda h, m=0, d=10: datetime(2026, 12, d, h, m, tzinfo=fetch.TPE)
 ENV = {"LINE_TOKEN": "t", "LINE_USER_ID": "u", "SITE_URL": "https://x.invalid/"}
@@ -116,6 +121,7 @@ class Morning(unittest.TestCase):
         self.assertEqual(morning.rain_level(300), "強")
         self.assertEqual([r[0] for r in morning.RAIN_LEVELS], ["微", "少", "中", "多", "強"])
 
+    @unittest.skipUnless(HAS_PIL, "沒有 Pillow")
     def test_rain_max_from_image(self):
         from PIL import Image
         # 在 RAIN_CROP 範圍左上（北部）塗一塊 #FA0300（SCALE 第 9 格，下限 50mm）。
@@ -144,6 +150,7 @@ class Morning(unittest.TestCase):
         self.assertEqual(morning.surface_annotations(None), [])
         self.assertEqual(morning.surface_annotations(""), [])
 
+    @unittest.skipUnless(HAS_PIL, "沒有 Pillow")
     def test_annotate_surface_counts(self):
         from PIL import Image, ImageDraw
         img = Image.new("RGB", (680, 640), "#FFFFFF")
@@ -169,6 +176,7 @@ class Morning(unittest.TestCase):
             self.assertEqual(im.size, (1080, 1360 + morning.UP))   # P1-4 圖高加高，容納 24pt 頁腳
         self.assertGreater(os.path.getsize(p), 10000)
 
+    @unittest.skipUnless(HAS_PIL, "沒有 Pillow")
     def test_publish_preview_720x960(self):
         from PIL import Image
         self.maps("2026-12-10T04:55:00+08:00")
