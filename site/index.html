@@ -50,7 +50,19 @@
   </div>
   <div id="rlegend" class="legend"></div>
   <p class="src" id="rsrc"></p>
-  <section class="card"><h2>2–6 小時</h2><a class="pill" href="https://watch.ncdr.nat.gov.tw/watch_page_rain" target="_blank" rel="noopener">開啟 NCDR 落雨小幫手</a></section>
+  <section class="card" id="nowcast" hidden>
+    <h2>0–1 小時 / 0–3 小時（雷達外推）</h2>
+    <div id="nowcast-body"></div>
+    <p class="src" id="nowcast-src"></p>
+  </section>
+  <section class="card ncdr" id="ncdr-card">
+    <h2>2–6 小時：NCDR 落雨小幫手</h2>
+    <p>本站負責 2 小時以內：即時雷達觀測、未來 1 小時雨量格點、上面這張 0–3 小時雷達外推；再往後看明天，颱風降雨頁有 6 小時與 12 小時定量降水預報圖。</p>
+    <p>中間的 2–6 小時，本站沒有自己的預報，請看 NCDR 落雨小幫手：它是 AI 降雨預警，範圍已延長到 6 小時，正好補上這段空缺。</p>
+    <p>什麼時候看哪邊：接下來 1 小時會不會下，看本站雷達頁；2–6 小時後會不會下、雨勢多大，看落雨小幫手；明天以後，看颱風降雨頁的 QPF 圖。</p>
+    <a class="pill" href="https://watch.ncdr.nat.gov.tw/watch_page_rain" target="_blank" rel="noopener">開啟 NCDR 落雨小幫手（另開新頁）</a>
+    <p class="src">外部連結，前往 NCDR 網站；本站不嵌入對方頁面。</p>
+  </section>
 </main>
 
 <main id="typhoon" hidden>
@@ -60,6 +72,8 @@
   <section class="card"><h2>降雨預報圖</h2>
     <div class="chips" id="qchips"></div>
     <div class="chips" id="qchips6" hidden></div>
+    <div class="chips" id="qchips3" hidden></div>
+    <div class="chips" id="qchipsComp" hidden></div>
     <div id="qbox"></div>
     <p class="src" id="qsrc"></p>
     <a class="pill" href="https://www.cwa.gov.tw/V8/C/P/QPF.html" target="_blank" rel="noopener">開啟氣象署定量降水預報</a></section>

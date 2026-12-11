@@ -157,10 +157,12 @@ def clean_rain(m):
 
 
 def stylize_surface(m):
-    """地面天氣圖改成柔和手繪風：地形與海面壓成灰藍底，等壓線淡化成白線，鋒面與高低壓用粗實色。"""
+    """地面天氣圖改成柔和手繪風：地形與海面壓成灰藍底，等壓線淡化成白線，鋒面與高低壓用粗實色。
+    P1-3：降低淡化強度（Color enhance 0.3→0.5、blend 0.4→0.25、對比 0.9→0.95），
+    保留等壓線可讀性，台灣輪廓與鋒面不再糊成一團。"""
     from PIL import ImageChops, ImageEnhance, ImageFilter, Image
-    base = Image.blend(ImageEnhance.Color(m).enhance(0.3), Image.new("RGB", m.size, "#E4EAEE"), 0.4)   # 保留海岸線與地形，顏色壓淡
-    base = ImageEnhance.Contrast(base).enhance(0.9).filter(ImageFilter.GaussianBlur(0.7))
+    base = Image.blend(ImageEnhance.Color(m).enhance(0.5), Image.new("RGB", m.size, "#E4EAEE"), 0.25)   # 保留海岸線與地形，顏色壓淡
+    base = ImageEnhance.Contrast(base).enhance(0.95).filter(ImageFilter.GaussianBlur(0.7))
     h, sat, v = m.convert("HSV").split()
     band = lambda ch, lo, hi: ch.point(lambda x: 255 if lo <= x <= hi else 0)
     strong = ImageChops.multiply(band(sat, 135, 255), band(v, 110, 255))
@@ -180,6 +182,135 @@ def legend(d, x, bottom):
         d.rectangle([x, bottom - (i + 1) * step, x + 18, bottom - i * step], fill=c)
     for word, i in WORDS:
         d.text((x + 38, bottom - i * step - step / 2), word, font=font(28), fill=INK2, anchor="mm")
+
+
+# P1-2：雨勢五級（本站自訂分級，只加圖例與摘要，不改原圖填色）。
+# 閾值是「12 小時累積雨量 mm」：微 0.5–5、少 5–15、中 15–30、多 30–50、強 >50。
+# 與 F-D0047 降雨機率交叉驗證的提醒：機率高不代表雨量大，兩者要分開看。
+RAIN_LEVELS = [
+    ("微", 0.5, 5, "#00CFFF", "0.5–5mm"),
+    ("少", 5, 15, "#309901", "5–15mm"),
+    ("中", 15, 30, "#FFCB00", "15–30mm"),
+    ("多", 30, 50, "#CC0003", "30–50mm"),
+    ("強", 50, None, "#C304CC", ">50mm"),
+]
+# 原圖色階 SCALE（16 色）對應的 12h 累積雨量下限（mm），最後一格為 ≥200mm。
+# 只用來從圖上顏色「估」今日最大雨量（見 rain_max_from_image），不是精確量測。
+SCALE_MM = [0.5, 1, 2, 5, 10, 15, 20, 30, 40, 50, 70, 90, 110, 130, 150, 200]
+
+
+def rain_level(mm):
+    """雨量 mm → 五級名稱。mm 為 None 或 <0.5 回 None（幾乎無雨，不分級）。"""
+    if mm is None or mm < 0.5:
+        return None
+    for name, lo, hi, _c, _t in RAIN_LEVELS:
+        if hi is None or mm < hi:
+            return name
+    return "強"
+
+
+def rain_levels_legend(d, x, y):
+    """右上雨勢圖的五級圖例：每級一個色塊＋名稱＋mm 範圍，畫在 clean_rain() 蓋白的右側空白處。"""
+    for i, (name, _lo, _hi, color, rng) in enumerate(RAIN_LEVELS):
+        yy = y + i * 40
+        d.rectangle([x, yy, x + 30, yy + 28], fill=color, outline="#FFFFFF", width=2)
+        d.text((x + 42, yy + 14), f"{name} {rng}", font=font(24), fill=INK2, anchor="lm")
+
+
+def _nearest_scale_index(rgb):
+    """把一個像素顏色對到最接近的 SCALE 色，回傳色階 index；差太遠回 None。
+    門檻用「任一色版差距 ≤48」：白色底（與最淺的 #FECBFF 綠版差 52）不會被誤認成最強雨量；
+    另外三色版都 ≥200 的近白像素一律視為底色（最淺的 #FECBFF 本身就是近白，邊緣混色也一樣）。"""
+    if min(rgb) >= 200:
+        return None
+    def hx(c):
+        return int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+    best, best_d = None, None
+    for i, c in enumerate(SCALE):
+        cr = hx(c)
+        dd = sum((a - b) ** 2 for a, b in zip(rgb, cr))
+        if best_d is None or dd < best_d:
+            best, best_d = i, dd
+    if best is None:
+        return None
+    cr = hx(SCALE[best])
+    if max(abs(a - b) for a, b in zip(rgb, cr)) > 48:
+        return None
+    return best
+
+
+def rain_max_from_image(path):
+    """從 12h QPF 原圖「估」今日最大雨量：取 RAIN_CROP 範圍內的像素，對到 SCALE 色階，
+    取佔比 ≥0.1% 的最高一格的下限 mm；地區用四象限粗估（上=北、下=南、右=東）。
+    這是圖色估計、僅供摘要參考，不是精確量測；圖不存在或讀不到就回 None（不報錯、不擋早報）。"""
+    try:
+        from PIL import Image
+        with Image.open(path) as m:
+            m = m.convert("RGB")
+            w, h = m.size
+            crop = m.crop((int(w * RAIN_CROP[0]), int(h * RAIN_CROP[1]),
+                           int(w * RAIN_CROP[2]), int(h * RAIN_CROP[3])))
+            crop = crop.resize((120, 90), Image.NEAREST)   # NEAREST：不混色，避免邊緣暈出不存在的色階
+            counts = {}
+            quad_counts = {}
+            for yy in range(crop.height):
+                for xx in range(crop.width):
+                    idx = _nearest_scale_index(crop.getpixel((xx, yy)))
+                    if idx is None:
+                        continue
+                    counts[idx] = counts.get(idx, 0) + 1
+                    quad = ("北" if yy < crop.height // 2 else "南") + ("東" if xx >= crop.width // 2 else "部")
+                    quad_counts.setdefault(idx, {}).setdefault(quad, 0)
+                    quad_counts[idx][quad] += 1
+            total = sum(counts.values())
+            if not total:
+                return None
+            top = max((i for i, n in counts.items() if n >= total * 0.001), default=None)
+            if top is None:
+                return None
+            quad = max(quad_counts[top].items(), key=lambda kv: kv[1])[0]
+            region = {"北部": "北部", "北東": "東北部", "南部": "南部", "南東": "東南部"}.get(quad, quad)
+            return {"mm": SCALE_MM[top], "level": rain_level(SCALE_MM[top]), "region": region}
+    except Exception:
+        return None
+
+
+def rain_summary_text(est):
+    """est: rain_max_from_image() 的回傳。→「今日最大雨量約 30mm（北部）・雨勢：中」，est 為 None 回 None。"""
+    if not est:
+        return None
+    level = f"・雨勢：{est['level']}" if est.get("level") else ""
+    return f"今日最大雨量約 {est['mm']:g}mm（{est['region']}）{level}"
+
+
+# P1-3：概況關鍵詞標註（半自動）。預報綜合描述含關鍵詞才畫，否則留白，不硬畫。
+SURFACE_KEYWORDS = ("東北季風", "鋒面")
+
+
+def surface_annotations(overview):
+    """overview 文字含哪些關鍵詞 → 回傳關鍵詞清單（順序固定），都沒有回 []。"""
+    if not overview:
+        return []
+    return [k for k in SURFACE_KEYWORDS if k in overview]
+
+
+def annotate_surface(d, overview):
+    """在左上地面圖區畫關鍵詞標註：東北季風＝右上往台灣的箭頭＋文字；鋒面＝左上斜線＋三角＋文字。
+    含關鍵詞才畫，否則留白。回傳畫了幾個標註。"""
+    n = 0
+    for kw in surface_annotations(overview):
+        if kw == "東北季風":
+            d.line([600, 130, 470, 250], fill="#0F766E", width=8)
+            d.polygon([(470, 250), (500, 238), (492, 268)], fill="#0F766E")
+            d.text((610, 118), "東北季風", font=font(26, "Bold"), fill="#0F766E", anchor="mm")
+            n += 1
+        elif kw == "鋒面":
+            d.line([80, 170, 330, 260], fill="#D8553F", width=6)
+            for tx, ty in ((140, 188), (210, 211), (280, 234)):
+                d.polygon([(tx, ty), (tx + 18, ty + 6), (tx - 2, ty + 20)], fill="#D8553F")
+            d.text((120, 150), "鋒面", font=font(26, "Bold"), fill="#D8553F", anchor="mm")
+            n += 1
+    return n
 
 
 def fit(img, path, box, ratio, crop, stamp=None, clean=None):
@@ -236,9 +367,10 @@ def wrap(d, text, f, width, max_lines):
     return [l for l in lines if l]
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, overview=None):
+def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None):
     from PIL import Image, ImageDraw
-    img = Image.new("RGB", (1080, 1300 + UP), PANEL)
+    # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
+    img = Image.new("RGB", (1080, 1360 + UP), PANEL)
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, 1080, 84], fill=HEAD)
     d.text((540, 42), f"{now:%Y-%m-%d}({'一二三四五六日'[now.weekday()]}) 天氣早報", font=font(42, "Bold"), fill="#FFFFFF", anchor="mm")
@@ -252,29 +384,54 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None):
                 cx, cy = round(356 * SURF_K), 84 + round(402 * SURF_K)      # 原版面（744 寬）上台灣的位置，依縮放換算
                 d.ellipse([cx - 19, cy - 19, cx + 19, cy + 19], outline="#2F5E8E", width=4)
                 d.text((cx, cy + 38), "台灣", font=font(30, "Bold"), fill="#2F5E8E", anchor="mm")
+            if path_ == surface and overview:
+                annotate_surface(d, overview)   # P1-3：含「東北季風／鋒面」才畫標註，否則留白
         else:
             d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
         pill(d, *at, label)
         if path_ == rainmap and path_ and abs(_ratio(path_) - RAIN_RATIO) < 0.06:
-            legend(d, 1020, 680 + UP)
+            # P1-2：五級圖例（微／少／中／多／強＋mm 範圍），畫在原圖右側已蓋白的空白處；
+            # 不改原圖填色。舊的 16 色細色階 legend() 保留作函式備用，不再畫上圖。
+            rain_levels_legend(d, 880, 470 + UP)
+    # P1-2：雨勢摘要（今日最大雨量約 XXmm（地區）），全寬置中畫在雙圖下方、五區名稱上方；
+    # 26pt 會碰到 52pt 的區名，改用 24pt、y=704+UP（區名頂緣約 722+UP，留空隙）。
+    if rain_summary:
+        d.text((540, 704 + UP), rain_summary, font=font(24, "Bold"), fill=INK2, anchor="mm")
     if overview:
         d.text((16, 84 + SURF_H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
         top = 84 + SURF_H + 50
-        for line in wrap(d, overview, font(25), SW - 32, 4):
-            d.text((16, top), line, font=font(25), fill=INK2)
-            top += 33
+        # P1-3：概況文字 25pt→28pt、最多 4 行→3 行、行距 33→38。
+        for line in wrap(d, overview, font(28), SW - 32, 3):
+            d.text((16, top), line, font=font(28), fill=INK2)
+            top += 38
     w = 1080 / 5
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
         d.text((x, 748 + UP), r["name"], font=font(52), fill=INK2, anchor="mm")
         icon(d, x, 866 + UP, kind(r))
         base = 1080 + UP
+        # P1-4：0–100% 刻度底線——50% 與 100% 高度畫淺色橫線；
+        # 百分比數字只標在第一區左側（共用刻度），避免五區都標而互相重疊。
+        for frac in (0.5, 1.0):
+            yy = base - int(100 * frac * 0.85)
+            d.line([x - 82, yy, x + 82, yy], fill="#D9E1EF", width=2)
+        if i == 0:
+            # 50%/100% 標在第一區左側（共用刻度）；0% 就是底線本身，不另標（會撞到長條）。
+            for frac, tag in ((0.5, "50%"), (1.0, "100%")):
+                d.text((x - 80, base - int(100 * frac * 0.85) - 4), tag, font=font(15), fill=GRAY, anchor="lb")
+        pops = [p for p in r["pops"] if p is not None]
+        peak = max(pops) if pops else None
         for j, (p, tag) in enumerate(zip(r["pops"], "早中晚")):
             bx = x - 54 + j * 54
             h = 0 if p is None else int(p * 0.85)
+            # P1-4：最高的那格用深藍＋「最高」小標；其餘維持原色。
+            is_peak = p is not None and peak is not None and p == peak
             if h:
-                d.rectangle([bx - 22, base - h, bx + 22, base], fill=BAR)
-            d.text((bx, base - h - 16), "–" if p is None else f"{p}", font=font(22), fill=GRAY, anchor="mm")
+                d.rectangle([bx - 22, base - h, bx + 22, base], fill="#1747A6" if is_peak else BAR)
+            # P1-4：數字 22pt 灰色 → 26pt 深色。
+            d.text((bx, base - h - 16), "–" if p is None else f"{p}", font=font(26), fill=INK2, anchor="mm")
+            if is_peak and h:
+                d.text((bx, base - h - 46), "最高", font=font(20, "Bold"), fill=RED, anchor="mm")
             d.ellipse([bx - 20, base + 10, bx + 20, base + 50], fill=RED)
             d.text((bx, base + 29), tag, font=font(25, "Bold"), fill="#FFFFFF", anchor="mm")
         d.line([x - 82, base + 2, x + 82, base + 2], fill="#A9AFB3", width=3)
@@ -282,7 +439,12 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None):
         temp = "–" if r["lo"] is None else f"{r['lo']}-{r['hi']}°"
         d.text((x, 1218 + UP), temp, font=font(42), fill=INK2, anchor="mm")
     d.line([20, 1252 + UP, 1060, 1252 + UP], fill="#B9BEC2", width=2)
-    d.text((540, 1276 + UP), f"降雨機率%・各區為縣市平均・資料：中央氣象署・{note}", font=font(20), fill=GRAY, anchor="mm")
+    # P1-4：頁腳 20pt → 24pt，超過一行就折成兩行（寬 1040px、最多 3 行）。
+    footer = f"降雨機率%・各區為縣市平均・資料：中央氣象署・{note}"
+    top = 1276 + UP
+    for line in wrap(d, footer, font(24), 1040, 3):
+        d.text((540, top), line, font=font(24), fill=GRAY, anchor="mm")
+        top += 30
     img.save(path, "JPEG", quality=88, optimize=True)   # LINE 預覽圖上限 1 MB
 
 
@@ -413,6 +575,12 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     note += f"。地面圖 {surface_issued:%m/%d %H:%M} 版" if surface_issued else "。地面圖時間不明"
     note += "。僅供參考，以中央氣象署官網為準"
     extra = {"overview": overview} if (overview := county_overview(data, now.date().isoformat())) else {}
+    # P1-2：雨勢摘要（圖色估計，僅供參考）。雨量圖檔不存在／讀不到就沒有摘要，早報照做。
+    # draw 是測試用的 mock 時可能不接受 rain_summary kwarg，所以只有估到值才傳。
+    if rain_path and os.path.exists(rain_path):
+        summary = rain_summary_text(rain_max_from_image(rain_path))
+        if summary:
+            extra["rain_summary"] = summary
     draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
     same_day = bool(state) and state.get("date") == now.date().isoformat() and datetime.fromisoformat(state["made"]).time() >= START
@@ -423,30 +591,54 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     return True
 
 
+def make_preview(src, dst, size=(720, 960)):
+    """P1-4：LINE 預覽圖另存指定尺寸（預設 720x960）。讀不到／Pillow 缺失就回 False，不報錯。"""
+    try:
+        from PIL import Image
+        with Image.open(src) as m:
+            m.convert("RGB").resize(size, Image.LANCZOS).save(dst, "JPEG", quality=85, optimize=True)
+        return True
+    except Exception:
+        return False
+
+
 def publish(outdir, statedir, now):
     """每次部署都把今天的早報放進網站。"""
     state = load(os.path.join(statedir, "state.json"))
     if not made_today(state, now, statedir):
         return None
     name = f"morning-{now:%Y%m%d}-{datetime.fromisoformat(state['made']):%H%M}.jpg"
+    preview_name = name.replace(".jpg", "-preview.jpg")
     os.makedirs(outdir, exist_ok=True)
     # 保留最近 7 張，LINE 聊天室裡的舊圖連結才不會馬上失效
     hist = os.path.join(statedir, "hist")
     os.makedirs(hist, exist_ok=True)
     shutil.copyfile(os.path.join(statedir, "img.jpg"), os.path.join(hist, name))
-    files = sorted(os.listdir(hist))
-    for old in files[:-7]:
+    # P1-4：LINE 預覽圖 720x960，另存 -preview.jpg；產不出來（例如測試用假圖）就沒有預覽圖，不擋發布。
+    has_preview = make_preview(os.path.join(hist, name), os.path.join(hist, preview_name))
+    mains = sorted(f for f in os.listdir(hist) if f.startswith("morning-") and not f.endswith("-preview.jpg"))
+    for old in mains[:-7]:
         os.remove(os.path.join(hist, old))
-    for f in files[-7:]:
-        shutil.copyfile(os.path.join(hist, f), os.path.join(outdir, f))
-    dump(os.path.join(outdir, "morning.json"), {"date": state["date"], "file": name, "made": state["made"]})
+        old_prev = os.path.join(hist, old.replace(".jpg", "-preview.jpg"))
+        if os.path.exists(old_prev):
+            os.remove(old_prev)
+        old_out = os.path.join(outdir, old.replace(".jpg", "-preview.jpg"))
+        if os.path.exists(old_out):
+            os.remove(old_out)
+    for f in sorted(os.listdir(hist)):
+        if f.startswith("morning-"):
+            shutil.copyfile(os.path.join(hist, f), os.path.join(outdir, f))
+    dump(os.path.join(outdir, "morning.json"),
+         {"date": state["date"], "file": name, "made": state["made"],
+          "preview": preview_name if has_preview else None})
     return name
 
 
-def push_image(token, user, url, retry_key, opener=urllib.request.urlopen):
+def push_image(token, user, url, retry_key, preview_url=None, opener=urllib.request.urlopen):
+    """P1-4：previewImageUrl 改用 720x960 預覽圖（有才用，沒有就沿用原圖）。"""
     req = urllib.request.Request(
         notify.PUSH_URL, method="POST",
-        data=json.dumps({"to": user, "messages": [{"type": "image", "originalContentUrl": url, "previewImageUrl": url}]}).encode(),
+        data=json.dumps({"to": user, "messages": [{"type": "image", "originalContentUrl": url, "previewImageUrl": preview_url or url}]}).encode(),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}", "X-Line-Retry-Key": retry_key})
     try:
         with opener(req, timeout=30) as r:
@@ -472,9 +664,15 @@ def push(statedir, now, mode, env, sender=push_image):
         print("早報：缺少 LINE 設定，未傳送")
         return False
     url = f"{site.rstrip('/')}/data/morning-{now:%Y%m%d}-{datetime.fromisoformat(state['made']):%H%M}.jpg"
+    preview_url = url.replace(".jpg", "-preview.jpg")
     # 排程：同一天固定的 retry key，避免重複傳；手動傳送每次都是新的
     key = str(uuid.uuid5(uuid.NAMESPACE_URL, "morning/" + state["date"])) if mode == "auto" else str(uuid.uuid4())
-    if not sender(token, user, url, key):
+    try:
+        sent = sender(token, user, url, key, preview_url)
+    except TypeError:
+        # 相容舊版 sender（只接受 4 個位置參數，例如 cooldown.py 傳入的舊簽名）
+        sent = sender(token, user, url, key)
+    if not sent:
         return False
     dump(state_path, {**state, "sent": True})
     print("早報已推播")

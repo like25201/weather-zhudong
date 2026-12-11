@@ -58,5 +58,19 @@ class T(unittest.TestCase):
         self.assertEqual(out["far"], [None, None, 0])
 
 
+class FrontendP1(unittest.TestCase):
+    """P1-1/P1-5 前端靜態回歸檢查：併圖 chip 與 composites 欄位存在、且不再用寫死字串假裝 id 是回傳值。"""
+
+    def test_composite_chip_and_honest_id(self):
+        src = open(APP, encoding="utf-8").read()
+        self.assertIn("qchipsComp", src)
+        self.assertIn("composites", src)
+        self.assertIn("併圖版", src)
+        self.assertNotIn('sec.id || "F-D0047-009"', src)
+        self.assertNotIn('sec.id || "F-D0047-011"', src)
+        html = open(os.path.join(os.path.dirname(__file__), "..", "site", "index.html"), encoding="utf-8").read()
+        self.assertIn('id="qchipsComp"', html)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,10 @@ jobs:
         timeout-minutes: 3
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      - name: 安裝併圖工具（Pillow；沒裝也只會跳過併圖，不擋部署）
+        run: pip install -q pillow
+        continue-on-error: true
+        timeout-minutes: 3
       - id: fetch
         run: python scripts/fetch.py site/data
         timeout-minutes: 4           # 卡住或失敗都不能擋住後面的通知
