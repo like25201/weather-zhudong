@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const NA = "無資料";
 const HOME = [24.736, 121.090];
-const state = {obs:null, fc:null, rain:null, ty:null, acc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind", hist:[], snap:null, loc:null, towns:[]};
+const state = {obs:null, fc:null, rain:null, ty:null, acc:null, nc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind", hist:[], snap:null, loc:null, towns:[], comp:null};
 try {                       // 儲存空間不可用就維持竹東
   const v = JSON.parse(localStorage.getItem("loc"));
   if (v && v.county && v.town && /^c\d\d\.json$/.test(v.file) && isFinite(v.lat) && isFinite(v.lon)) state.loc = v;
@@ -64,6 +64,10 @@ async function load() {
     const r = await fetch(`data/hist/index.json?t=${Date.now()}`, {cache:"no-store"});
     state.hist = r.ok ? await r.json() : [];
   } catch { state.hist = []; }
+  try {                       // P2-1：極短時外推（nowcast.json 由 radar.py 產出）；沒有就隱藏文字卡
+    const r = await fetch(`data/nowcast.json?t=${Date.now()}`, {cache:"no-store"});
+    state.nc = r.ok ? await r.json() : null;
+  } catch { state.nc = null; }
   if (seq !== loadSeq) return;
   const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ...(loc ? [["全台回波格點", state.tw?.radar], ["全台1小時預報", state.tw?.qpf]] : []), ["颱風", state.ty?.typhoon], ["降雨預報圖", state.ty?.maps]];
   for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
@@ -82,7 +86,7 @@ async function load() {
 }
 
 function render() {
-  for (const f of [renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNow, renderWear, renderHourly, renderWeek, renderObs, renderMorning]) {
+  for (const f of [renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNowcast, renderNow, renderWear, renderHourly, renderWeek, renderObs, renderMorning]) {
     try { f(); } catch (e) { $("diag").hidden = false; $("diag").textContent += `\n畫面錯誤 ${f.name}：${e.message}`; console.error(e); }
   }
 }
@@ -189,7 +193,7 @@ function renderHourly() {
     row("體感°", val("體感溫度","ApparentTemperature")) +
     row("降雨%", val("3小時降雨機率","ProbabilityOfPrecipitation")) +
     row("風向", val("風向","WindDirection")) + "</table>";
-  $("hsrc").textContent = `${shortName()}鄉鎮預報 ${sec.id || "F-D0047-009"}，抓取 ${stamp(sec.fetched)}。降雨機率為每 3 小時一段。`;
+  $("hsrc").textContent = `${shortName()}鄉鎮預報${sec.id ? ` ${sec.id}` : ""}，抓取 ${stamp(sec.fetched)}。降雨機率為每 3 小時一段。`;
 }
 
 /* ---------- 一週 ---------- */
@@ -212,7 +216,7 @@ function renderWeek() {
     return `<div class="wk"><div><b>${p0.md}</b><br><small>週${p0.wd}</small></div><div>${lines}</div><div class="n">${pops}</div>
       <div class="t">${lo.length ? Math.min(...lo) : "–"}～${hi.length ? Math.max(...hi) : "–"}°</div></div>`;
   }).join("");
-  $("wsrc").textContent = `${shortName()}鄉鎮預報 ${sec.id || "F-D0047-011"}，抓取 ${stamp(sec.fetched)}。「–」表示氣象署該時段未提供。`;
+  $("wsrc").textContent = `${shortName()}鄉鎮預報${sec.id ? ` ${sec.id}` : ""}，抓取 ${stamp(sec.fetched)}。「–」表示氣象署該時段未提供。`;
 }
 
 /* ---------- 觀測地圖 ---------- */
@@ -368,6 +372,30 @@ function renderRainLine() {
 }
 
 /* ---------- 雷達 ---------- */
+/* P2-1：0–1h／0–3h 雷達外推文字卡。後端 nowcast.py 的 build_card() 已算好 headline／detail，
+   前端優先用它；舊資料沒有 card 欄位時才就地從 acc／wet_at 拼一句。沒有外推結果回 null，
+   renderNowcast 會把整張卡隱藏。不是氣象署的極短時推估圖，不要那樣標示。 */
+function nowcastCard(nc) {
+  if (!nc || !nc.ok) return null;
+  if (nc.card) return nc.card;
+  const wet = nc.wet_at;
+  const headline = wet == null ? "未來 3 小時竹東預計無明顯降雨"
+    : wet === 0 ? "現在竹東已有降雨回波" : `約 ${wet} 分鐘後竹東可能開始有雨`;
+  return {label:"雷達外推、非實測", time:nc.time, fetched:null, acc1h_mm:nc.acc1h, acc3h_mm:nc.acc3h,
+    wet_at_min:wet, motion_kmh:nc.motion?.speed_kmh, motion_dir:null, motion_conf:nc.motion?.conf,
+    headline, detail:`0–1 小時累積約 ${nc.acc1h} mm、0–3 小時約 ${nc.acc3h} mm。`,
+    verify_csi20:nc.verify?.csi20, verify_csi30:nc.verify?.csi30};
+}
+function renderNowcast() {
+  const c = nowcastCard(state.nc);
+  $("nowcast").hidden = !c;
+  if (!c) return;
+  $("nowcast-body").innerHTML = `<div class="nowcast-big">${esc(c.headline)}</div><div>${esc(c.detail)}</div>`;
+  $("nowcast-src").textContent = `${c.label}，僅供參考，準確度低於模式預報。外推起算 ${stamp(c.time)}`
+    + (c.fetched ? `，抓取 ${stamp(c.fetched)}` : "") + "。"
+    + (c.verify_csi20 != null ? `自我檢驗：1 小時外推 CSI ${c.verify_csi20}（20 dBZ）。` : "")
+    + "來源：本站雷達回波外推（nowcast.py），非氣象署 QPESUMS 產品。";
+}
 let rmap, rring, rdot, echo, qpfLayer, timer;
 const warped = new Map();
 const mercY = lat => Math.log(Math.tan(Math.PI/4 + lat*Math.PI/360));
@@ -504,17 +532,69 @@ function renderTyphoon() {
 }
 
 /* ---------- 降雨預報圖 ---------- */
+/* 分組：逐 12 小時 4 張（已確認）、逐 6 小時 8 張（B：網站公開圖）與逐 3 小時 4 張
+   （P2-2：僅颱風／大規模豪雨期間才有公開圖，平日沒有該組）。
+   舊資料沒有 group 欄位時，用時段長度推斷：相差 12 小時 → 12h，6 小時 → 6h，3 小時 → 3h。 */
+const qpfGroup = m => {
+  if (m.group === "6h" || m.group === "12h" || m.group === "3h") return m.group;
+  const n = String(m.label || "").match(/^(\d+)[–-](\d+)\s*小時/);
+  if (!n) return "12h";
+  const span = +n[2] - +n[1];
+  return span === 3 ? "3h" : span === 6 ? "6h" : "12h";
+};
+const qpfExpected = { "12h": 4, "6h": 8, "3h": 4 };
+/* ---------- 降雨預報圖（含 P1-1 併圖版） ---------- */
+/* 併圖存在 typhoon.json 的 composites.data（fetch.py main 在 qpf_maps() 後產生，
+   有 12h 四張才產 composite-12h.png；6h 缺圖就跳過，該組不會出現在清單裡）。
+   舊資料沒有 composites 欄位時，併圖列自動隱藏，單張邏輯不變。 */
 function renderMaps() {
   const sec = state.ty?.maps;
   // 抓取超過 3 小時，或圖資時間超過 24 小時，都不顯示
   const list = sec?.ok && ageMin(sec.fetched) <= 180 ? sec.data.filter(m => !(m.issued && ageMin(m.issued) > 24*60)) : [];
+  const comps = state.ty?.composites?.ok && ageMin(state.ty.composites.fetched) <= 180
+    ? (state.ty.composites.data || []).filter(m => !(m.issued && ageMin(m.issued) > 24*60)) : [];
   $("qchips").innerHTML = "";
+  if ($("qchips6")) { $("qchips6").innerHTML = ""; $("qchips6").hidden = true; }
+  if ($("qchips3")) { $("qchips3").innerHTML = ""; $("qchips3").hidden = true; }
+  if ($("qchipsComp")) { $("qchipsComp").innerHTML = ""; $("qchipsComp").hidden = true; }
+  if (state.comp != null && state.comp >= comps.length) state.comp = null;
+  if (!list.length && !comps.length) { $("qbox").textContent = NA; $("qsrc").textContent = ""; return; }
+  state.qpf = Math.min(state.qpf || 0, Math.max(0, list.length - 1));
+  const byGroup = { "12h": [], "6h": [], "3h": [] };
+  list.forEach((m, i) => byGroup[qpfGroup(m)].push(i));
+  const pick = k => { state.qpf = +k; state.comp = null; renderMaps(); };
+  if (list.length) {
+    chips("qchips", Object.fromEntries(byGroup["12h"].map(i => [String(i), esc(list[i].label)])), String(state.qpf), pick);
+    if (byGroup["6h"].length && $("qchips6")) {
+      $("qchips6").hidden = false;
+      chips("qchips6", Object.fromEntries(byGroup["6h"].map(i => [String(i), esc(list[i].label)])), String(state.qpf), pick);
+    }
+    if (byGroup["3h"].length && $("qchips3")) {   // P2-2：平日沒有 3h 圖，這列自動隱藏
+      $("qchips3").hidden = false;
+      chips("qchips3", Object.fromEntries(byGroup["3h"].map(i => [String(i), esc(list[i].label)])), String(state.qpf), pick);
+    }
+  }
+  if (comps.length && $("qchipsComp")) {
+    $("qchipsComp").hidden = false;
+    const items = {single:"單張圖", ...Object.fromEntries(comps.map((c, i) => [String(i), esc(c.label)]))};
+    chips("qchipsComp", items, state.comp == null ? "single" : String(state.comp), k => {
+      state.comp = k === "single" ? null : +k; renderMaps();
+    });
+  }
+  if (state.comp != null) {
+    const c = comps[state.comp], src = `data/${c.file}?t=${Date.parse(state.ty.composites.fetched)}`;
+    $("qbox").innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(c.label)}"></a>`;
+    $("qsrc").textContent = `竹東天氣併圖版：本站將氣象署定量降水預報單張圖併排合成，抓取 ${stamp(state.ty.composites.fetched)}。${c.issued ? `圖資時間 ${stamp(c.issued)}。` : "圖資時間不明。"}僅供參考，實際天氣以中央氣象署官網為準。點圖可放大。`;
+    return;
+  }
   if (!list.length) { $("qbox").textContent = NA; $("qsrc").textContent = ""; return; }
-  state.qpf = Math.min(state.qpf || 0, list.length - 1);
-  chips("qchips", Object.fromEntries(list.map((m,i) => [String(i), esc(m.label)])), String(state.qpf), k => { state.qpf = +k; renderMaps(); });
   const m = list[state.qpf], src = `data/${m.file}?t=${Date.parse(sec.fetched)}`;
   $("qbox").innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(m.label)}定量降水預報圖"></a>`;
-  $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}有效時段以圖上標示為準。點圖可放大。${list.length < 4 ? `另有 ${4 - list.length} 段無資料。` : ""}`;
+  // 無資料段數按組計算，不再寫死總數 4；6h 尚未加入時不顯示該組的缺段提示。
+  const missing = Object.entries(byGroup)
+    .filter(([g, idx]) => idx.length && qpfExpected[g] > idx.length)
+    .map(([g, idx]) => `逐${g.replace("h", "")}小時另有 ${qpfExpected[g] - idx.length} 段無資料`);
+  $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
 }
 
 /* ---------- 天氣早報（只顯示今天的） ---------- */

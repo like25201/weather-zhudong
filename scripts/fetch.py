@@ -212,21 +212,65 @@ def typhoons(records):
     return {"list": out}
 
 
-def section(fn):
+def section(fn, dataset=None):
+    """dataset: 該段用的氣象署資料集編號（例如 F-D0047-009）。有給就寫入 "id"，
+    前端顯示的是回傳值本身，不再靠寫死字串假裝。"""
     try:
         data = fn()
         if not data:
             raise ValueError("資料是空的")
-        return {"ok": True, "fetched": now(), "data": data}
+        out = {"ok": True, "fetched": now(), "data": data}
+        if dataset:
+            out["id"] = dataset
+        return out
     except Exception as e:
         msg = str(e) if isinstance(e, (RuntimeError, ValueError)) else type(e).__name__
-        return {"ok": False, "fetched": now(), "error": msg, "data": None}
+        out = {"ok": False, "fetched": now(), "error": msg, "data": None}
+        if dataset:
+            out["id"] = dataset
+        return out
 
 
 FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/"
-# 定量降水預報圖（未來 48 小時，每 12 小時一張）
-QPF_MAPS = [("F-C0035-015", "0–12 小時"), ("F-C0035-017", "12–24 小時"),
-            ("F-C0035-023", "24–36 小時"), ("F-C0035-024", "36–48 小時")]
+# 定量降水預報圖（QPF）。每筆：{"dataset": File API 資料集, "label": 顯示時段, "group": "12h" 或 "6h"}。
+# 已確認（2026-12-11 實測線上 typhoon.json，12h 四張皆正常）：F-C0035-015/017/023/024。
+# 未確認：逐 6 小時 8 張的 F-C0035-xxx 編號。無金鑰環境下 File API 一律回 401，
+# 氣象署資料集說明頁又是 JS 渲染、抓不到描述，所以無法在這裡憑空填寫。
+# 正確做法：到 GitHub Actions 手動跑 workflow_dispatch probe:true（見 README / CLAUDE_PROMPT.md），
+# 用 scripts/probe.py 掃描 F-C0035-001..030 的 datasetDescription，確認後再填入 QPF_MAPS_6H。
+# 填寫格式範例（僅供格式參考，編號未確認、不要直接啟用）：
+#   {"dataset": "F-C0035-???", "label": "0–6 小時", "group": "6h"},
+#   {"dataset": "F-C0035-???", "label": "6–12 小時", "group": "6h"}, ... 依此類推到 "42–48 小時"。
+QPF_MAPS_12H = [
+    {"dataset": "F-C0035-015", "label": "0–12 小時", "group": "12h"},
+    {"dataset": "F-C0035-017", "label": "12–24 小時", "group": "12h"},
+    {"dataset": "F-C0035-023", "label": "24–36 小時", "group": "12h"},
+    {"dataset": "F-C0035-024", "label": "36–48 小時", "group": "12h"},
+]
+# 逐 6 小時：編號未確認前保持空清單，qpf_maps() 會自動只跑已確認的 12h 四張。
+# B 方案（2026-12-11，Liu 選定）：A 診斷確認失敗後，6h 改走網站公開圖，
+# 見下方 QPF_PUBLIC_6H / qpf_public_6h()；QPF_MAPS_6H 仍保持 []，
+# 絕對不要把 F-C0035-006–013（只是 230×185 縮圖）填進來。
+QPF_MAPS_6H = []
+# B 方案：逐 6 小時圖的網站公開圖（不是 File API）。
+# A 診斷已確認失敗（2026-12-11，update-weather #471）：F-C0035-006–013 只是
+# 230×185 小縮圖，1245×1500 的只有 015/017/023/024（現用 12h）；
+# 6h 圖未放進氣象署開放資料介面，只有網站公開圖。
+# 公開圖 2026-12-11 實測 HEAD 200：QPF_ChFcstPrecip_6_06.png … _6_48.png。
+# 風險：氣象署提醒網站檔案位置可能異動、不建議連結特定檔案；所以只在 Actions
+# 下載後存成站內檔案（qpf/6h-0.png..7.png），前端永遠不 hotlink；單張失敗只跳過
+# 該張，全部失敗回 []，絕不擋部署。授權：氣象署政府網站資料開放宣告
+# （無償、非專屬、可再授權，重製／改作／公開傳輸須註明出處）；站內圖檔與併圖
+# 頁腳皆標「資料來源：中央氣象署」。
+QPF_PUBLIC_6H_URL = "https://www.cwa.gov.tw/Data/fcst_img/QPF_ChFcstPrecip_6_{h:02d}.png"
+QPF_PUBLIC_6H = [
+    {"hour": h, "label": f"{h - 6}–{h} 小時", "group": "6h", "source": "public"}
+    for h in range(6, 49, 6)
+]
+# 1245×1500 的 QPF PNG 遠大於此；230×185 縮圖會被擋下（見 qpf_public_6h）。
+QPF_PUBLIC_6H_MIN_BYTES = 20_000
+# 依賴舊寫法的程式／測試若直接讀 QPF_MAPS，仍拿到 (dataset, label) 形式的 12h 清單。
+QPF_MAPS = [(m["dataset"], m["label"]) for m in QPF_MAPS_12H]
 IMAGE_TYPES = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"))
 
 
@@ -243,7 +287,12 @@ def qpf_maps(key, outdir, get=download, budget=60, clock=time.monotonic):
     start, out, errs = clock(), [], []
     os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
     q = urllib.parse.urlencode({"Authorization": key, "downloadType": "WEB", "format": "JSON"})
-    for i, (dataset, label) in enumerate(QPF_MAPS):
+    # 12h 在前、6h 在後：已上線的 qpf/0.png..3.png 檔名與順序不變，舊前端／舊測試不受影響。
+    all_maps = [{"dataset": m["dataset"], "label": m["label"], "group": m.get("group", "12h"),
+                 "source": "fileapi"}
+                for m in QPF_MAPS_12H + QPF_MAPS_6H]
+    for i, entry in enumerate(all_maps):
+        dataset, label, group = entry["dataset"], entry["label"], entry["group"]
         try:
             if clock() - start > budget:
                 raise RuntimeError("超過時間上限")
@@ -261,12 +310,95 @@ def qpf_maps(key, outdir, get=download, budget=60, clock=time.monotonic):
             with open(os.path.join(outdir, name), "wb") as f:
                 f.write(body)
             t = re.search(r'(?:IssueTime|DateTime|StartTime|sent)["\']?\s*[>:]\s*["\']?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\+\d\d:\d\d)?)', meta, re.I)
-            out.append({"label": label, "file": name, "issued": t.group(1) if t else None})
+            out.append({"label": label, "file": name, "issued": t.group(1) if t else None,
+                        "group": group, "source": "fileapi"})
         except Exception as e:
             errs.append(f"{label} {e}")
             print(f"預報圖 {dataset} 失敗：{e}")
     if not out:
         raise RuntimeError("；".join(errs))
+    return out
+
+
+def qpf_public_6h(outdir, get=download, budget=60, clock=time.monotonic):
+    """B 方案：下載氣象署網站公開 6h QPF 圖到 outdir/qpf/6h-{i}.png（i=0..7，
+    與 File API 的 qpf/0.png..3.png 檔名不同，不會互蓋）。
+    單張失敗只跳過該張；全部失敗回 []（不丟例外、不擋部署）。
+    每張驗 PNG magic 且檔案不得小於 QPF_PUBLIC_6H_MIN_BYTES，避免把縮圖當預報圖存下。
+    get 可換假函式（測試用），簽名與 qpf_maps 的 get 相同：get(url) -> bytes。"""
+    start, out, errs = clock(), [], []
+    os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
+    for i, entry in enumerate(QPF_PUBLIC_6H):
+        hour, label = entry["hour"], entry["label"]
+        try:
+            if clock() - start > budget:
+                raise RuntimeError("超過時間上限")
+            # ?T=<時間戳> 快取參數：與 probe.py 同一寫法，舊的 .jpg 不帶參數會 404。
+            url = QPF_PUBLIC_6H_URL.format(h=hour) + "?T=" + str(int(time.time()))
+            body = get(url)
+            if not body.startswith(b"\x89PNG"):
+                raise ValueError("下載到的不是 PNG")
+            if len(body) < QPF_PUBLIC_6H_MIN_BYTES:
+                raise ValueError(f"檔案過小（{len(body)} bytes），疑似縮圖而非 1245×1500 預報圖")
+            name = f"qpf/6h-{i}.png"
+            with open(os.path.join(outdir, name), "wb") as f:
+                f.write(body)
+            out.append({"label": label, "file": name, "issued": None,
+                        "group": "6h", "source": "public"})
+        except Exception as e:
+            errs.append(f"{label} {e}")
+            print(f"公開 6h 圖 {label} 失敗：{e}")
+    if errs:
+        print("公開 6h 圖部分失敗：", "；".join(errs))
+    return out
+
+
+# P2-2：逐 3 小時 QPF（僅颱風／大規模豪雨期間才有，見 QPF 產品說明 6-2-3）。
+# 與 B 方案 6h 相同機制：氣象署 QPF 頁 JS 的公開圖樣式
+#   QPF_ChFcstPrecip_3_03.png … _3_12.png，抓取加 ?T= 快取參數，
+# Actions 下載後存成站內檔案，前端永不 hotlink。
+# 驗證狀態（2026-12-11，誠實記錄）：3h 網址樣式取自審查報告 §3 方案 B
+# （QPF 頁 JS  pattern），本次嘗試用 browser.open 開一張 3h PNG，
+# 回傳 service_status 200 但「沒有可抽取的文字」——二進位 PNG 本來就抽不出文字，
+# 所以這不算一次即時驗證。真正的驗證是部署後第一輪 Actions 日誌（見 README）。
+# 平日這些圖不存在 → qpf_public_3h() 靜默回 []，12h／6h 完全不受影響。
+QPF_PUBLIC_3H_URL = "https://www.cwa.gov.tw/Data/fcst_img/QPF_ChFcstPrecip_3_{h:02d}.png"
+QPF_PUBLIC_3H = [
+    {"hour": h, "label": f"{h - 3}–{h} 小時", "group": "3h", "source": "public"}
+    for h in range(3, 13, 3)
+]
+# 與 6h 同一門檻：1245×1500 的 QPF PNG 遠大於此，小縮圖會被擋下。
+QPF_PUBLIC_3H_MIN_BYTES = QPF_PUBLIC_6H_MIN_BYTES
+
+
+def qpf_public_3h(outdir, get=download, budget=60, clock=time.monotonic):
+    """P2-2：下載氣象署網站公開 3h QPF 圖到 outdir/qpf/3h-{i}.png（i=0..3，
+    與 qpf/0.png..3.png、qpf/6h-*.png 檔名都不同，不會互蓋）。
+    單張失敗只跳過該張；全部失敗回 []（不丟例外、不擋部署）。
+    每張驗 PNG magic 且檔案不得小於 QPF_PUBLIC_3H_MIN_BYTES。"""
+    start, out, errs = clock(), [], []
+    os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
+    for i, entry in enumerate(QPF_PUBLIC_3H):
+        hour, label = entry["hour"], entry["label"]
+        try:
+            if clock() - start > budget:
+                raise RuntimeError("超過時間上限")
+            url = QPF_PUBLIC_3H_URL.format(h=hour) + "?T=" + str(int(time.time()))
+            body = get(url)
+            if not body.startswith(b"\x89PNG"):
+                raise ValueError("下載到的不是 PNG")
+            if len(body) < QPF_PUBLIC_3H_MIN_BYTES:
+                raise ValueError(f"檔案過小（{len(body)} bytes），疑似縮圖而非 1245×1500 預報圖")
+            name = f"qpf/3h-{i}.png"
+            with open(os.path.join(outdir, name), "wb") as f:
+                f.write(body)
+            out.append({"label": label, "file": name, "issued": None,
+                        "group": "3h", "source": "public"})
+        except Exception as e:
+            errs.append(f"{label} {e}")
+            print(f"公開 3h 圖 {label} 失敗：{e}")
+    if errs:
+        print("公開 3h 圖部分失敗：", "；".join(errs))
     return out
 
 
@@ -293,8 +425,10 @@ def build(fetch):
         },
         "forecast.json": {
             "town": TOWN,
-            "hourly": section(lambda: town_forecast(fetch("F-D0047-009", {"LocationName": TOWN}))),
-            "weekly": section(lambda: town_forecast(fetch("F-D0047-011", {"LocationName": TOWN}))),
+            # P1-5：id 由後端寫入（逐時 F-D0047-009、一週 F-D0047-011），
+            # 前端不再用 fallback 假裝是回傳值；缺 id 時前端只寫「鄉鎮預報」。
+            "hourly": section(lambda: town_forecast(fetch("F-D0047-009", {"LocationName": TOWN})), "F-D0047-009"),
+            "weekly": section(lambda: town_forecast(fetch("F-D0047-011", {"LocationName": TOWN})), "F-D0047-011"),
         },
     }
 
@@ -308,6 +442,33 @@ def main(outdir="site/data"):
     ok = total = 0
     if any(v["ok"] for p in files.values() for v in p.values() if isinstance(v, dict)):
         files["typhoon.json"]["maps"] = section(lambda: qpf_maps(key, outdir))
+    maps_sec = files["typhoon.json"].get("maps") or {}
+    if maps_sec.get("ok"):
+        # B：12h（File API）之後，再抓網站公開 6h 圖併進同一份 maps（12h 在前、6h 在後），
+        # 再跑 P1-1 併圖：8 張齊全就自動多出 composite-6h-0-24.png / composite-6h-24-48.png，
+        # 缺圖就按組跳過。公開圖全失敗回 []，不影響 12h；maps 本段失敗時不呼叫（維持舊行為）。
+        try:
+            maps_sec["data"] = list(maps_sec.get("data") or []) + qpf_public_6h(outdir)
+        except Exception as e:
+            print("公開 6h 圖跳過：", type(e).__name__)
+        # P2-2：再併入公開 3h 圖（平日不存在 → 回 []，什麼都不變；警報期間有圖
+        # 才出現在 maps 末尾，前端 qchips3 與 composite-3h.png 才出現）。
+        try:
+            maps_sec["data"] = list(maps_sec.get("data") or []) + qpf_public_3h(outdir)
+        except Exception as e:
+            print("公開 3h 圖跳過：", type(e).__name__)
+    # P1-1 併圖：有 12h 四張就產 composite-12h.png；6h 缺圖就跳過不報錯。
+    # 併圖失敗（缺 Pillow、缺圖、讀圖失敗）絕不擋部署。
+    if maps_sec.get("ok"):
+        try:
+            import composite
+            comps = composite.build_composites(outdir, maps_sec.get("data") or [])
+            files["typhoon.json"]["composites"] = {"ok": True, "fetched": now(), "data": comps}
+        except Exception as e:
+            print("併圖跳過：", type(e).__name__)
+            files["typhoon.json"]["composites"] = {"ok": False, "fetched": now(), "error": type(e).__name__, "data": []}
+    else:
+        files["typhoon.json"]["composites"] = {"ok": False, "fetched": now(), "error": "無降雨預報圖", "data": []}
     for name, payload in files.items():
         for sec, v in payload.items():
             if isinstance(v, dict):

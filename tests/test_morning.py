@@ -34,6 +34,16 @@ class Morning(unittest.TestCase):
     def send(self, now, mode="auto", ok=True):
         return morning.push(self.st, now, mode, ENV, sender=lambda *a: ok)
 
+    def test_rain_map_picks_12h_not_6h(self):
+        # 6h 圖加入後，早報雨量圖仍要精確取 "0–12 小時"，不能誤取 "0–6 小時"。
+        morning.dump(os.path.join(self.out, "typhoon.json"), {"maps": {"data": [
+            {"label": "0–6 小時", "file": "qpf/4.png", "issued": "2026-12-10T05:00:00+08:00"},
+            {"label": "0–12 小時", "file": "qpf/0.png", "issued": "2026-12-10T04:55:00+08:00"},
+        ]}})
+        path, issued, fresh = morning.rain_map(self.out, at(5, 40))
+        self.assertTrue(path.endswith("qpf/0.png"))
+        self.assertEqual(issued.hour, 4)
+
     def test_aggregate_missing_is_none(self):
         r = morning.regions({"臺北市": morning.county_summary(morning.counties(records())["臺北市"], "2026-12-10")})
         self.assertEqual(r[0]["pops"], [30, 70, None])
@@ -91,6 +101,96 @@ class Morning(unittest.TestCase):
     def test_incomplete_data_raises(self):
         with self.assertRaises(ValueError):
             self.build(at(9), "preview", recs={"Locations": []})
+
+    # ---- P1-2：雨勢五級圖例與摘要 ----
+    def test_rain_level_thresholds(self):
+        # 閾值寫明在程式內：微 0.5–5、少 5–15、中 15–30、多 30–50、強 >50（12h 累積 mm）。
+        self.assertIsNone(morning.rain_level(None))
+        self.assertIsNone(morning.rain_level(0.4))
+        self.assertEqual(morning.rain_level(0.5), "微")
+        self.assertEqual(morning.rain_level(4.9), "微")
+        self.assertEqual(morning.rain_level(5), "少")
+        self.assertEqual(morning.rain_level(15), "中")
+        self.assertEqual(morning.rain_level(30), "多")
+        self.assertEqual(morning.rain_level(50), "強")
+        self.assertEqual(morning.rain_level(300), "強")
+        self.assertEqual([r[0] for r in morning.RAIN_LEVELS], ["微", "少", "中", "多", "強"])
+
+    def test_rain_max_from_image(self):
+        from PIL import Image
+        # 在 RAIN_CROP 範圍左上（北部）塗一塊 #FA0300（SCALE 第 9 格，下限 50mm）。
+        p = os.path.join(self.out, "rain.png")
+        im = Image.new("RGB", (400, 500), "#FFFFFF")
+        from PIL import ImageDraw
+        ImageDraw.Draw(im).rectangle([130, 70, 200, 200], fill="#FA0300")
+        im.save(p, "PNG")
+        est = morning.rain_max_from_image(p)
+        self.assertEqual(est["mm"], 50)
+        self.assertEqual(est["level"], "強")
+        self.assertEqual(est["region"], "北部")
+        self.assertEqual(morning.rain_summary_text(est), "今日最大雨量約 50mm（北部）・雨勢：強")
+        # 全白圖：沒有雨色 → None；不存在的檔 → None（不報錯）。
+        q = os.path.join(self.out, "blank.png")
+        Image.new("RGB", (400, 500), "#FFFFFF").save(q, "PNG")
+        self.assertIsNone(morning.rain_max_from_image(q))
+        self.assertIsNone(morning.rain_max_from_image(os.path.join(self.out, "nope.png")))
+        self.assertIsNone(morning.rain_summary_text(None))
+
+    # ---- P1-3：概況關鍵詞標註（半自動，含關鍵詞才畫） ----
+    def test_surface_annotations_keyword_only(self):
+        self.assertEqual(morning.surface_annotations("新竹縣：東北季風增強，短暫雨。"), ["東北季風"])
+        self.assertEqual(morning.surface_annotations("鋒面南下，東北季風增強。"), ["東北季風", "鋒面"])
+        self.assertEqual(morning.surface_annotations("晴時多雲。"), [])
+        self.assertEqual(morning.surface_annotations(None), [])
+        self.assertEqual(morning.surface_annotations(""), [])
+
+    def test_annotate_surface_counts(self):
+        from PIL import Image, ImageDraw
+        img = Image.new("RGB", (680, 640), "#FFFFFF")
+        d = ImageDraw.Draw(img)
+        self.assertEqual(morning.annotate_surface(d, "東北季風增強。"), 1)
+        self.assertEqual(morning.annotate_surface(d, "鋒面南下，東北季風增強。"), 2)
+        self.assertEqual(morning.annotate_surface(d, "晴時多雲。"), 0)
+
+    # ---- P1-4：早報圖尺寸、頁腳與 LINE 預覽 ----
+    def test_real_render_p1_size_and_summary(self):
+        try:
+            import PIL  # noqa
+        except ImportError:
+            self.skipTest("沒有 Pillow")
+        if not os.path.exists("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"):
+            self.skipTest("沒有字型")
+        from PIL import Image
+        p = os.path.join(self.out, "b.jpg")
+        morning.render(p, at(6), morning.regions({}), "產圖 12/10 05:40",
+                       overview="新竹縣：東北季風增強，短暫雨。",
+                       rain_summary="今日最大雨量約 40mm（北部）・雨勢：多")
+        with Image.open(p) as im:
+            self.assertEqual(im.size, (1080, 1360 + morning.UP))   # P1-4 圖高加高，容納 24pt 頁腳
+        self.assertGreater(os.path.getsize(p), 10000)
+
+    def test_publish_preview_720x960(self):
+        from PIL import Image
+        self.maps("2026-12-10T04:55:00+08:00")
+
+        def real_draw(path, *a, **k):
+            Image.new("RGB", (1080, 1360 + morning.UP), "#FFFFFF").save(path, "JPEG")
+
+        self.assertTrue(morning.build(self.out, self.st, at(5, 40), "auto", "k",
+                                      get_records=lambda: records("2026-12-10"),
+                                      chart=lambda *a: None, draw=real_draw))
+        name = morning.publish(self.out, self.st, at(12))
+        self.assertTrue(name.startswith("morning-20261210-0540"))
+        prev = os.path.join(self.out, name.replace(".jpg", "-preview.jpg"))
+        self.assertTrue(os.path.exists(prev))
+        with Image.open(prev) as im:
+            self.assertEqual(im.size, (720, 960))
+        meta = morning.load(os.path.join(self.out, "morning.json"))
+        self.assertEqual(meta["preview"], name.replace(".jpg", "-preview.jpg"))
+
+    def test_make_preview_missing_file_is_false(self):
+        self.assertFalse(morning.make_preview(os.path.join(self.out, "nope.jpg"),
+                                              os.path.join(self.out, "p.jpg")))
 
 
 if __name__ == "__main__":

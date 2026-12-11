@@ -121,6 +121,52 @@ def dbz_to_mmh(dbz):
     return min(100.0, (10 ** (dbz / 10) / 200) ** 0.625)
 
 
+# P2-1：雷達外推文字卡的資料 builder（純函式，不碰網路、不猜 QPESUMS 編號）。
+# 輸入是 forecast() 的結果（nowcast.json 的內容），輸出是前端直接顯示的卡片，
+# 或 None（沒有外推結果時前端自動隱藏卡片）。卡片永遠標明「雷達外推、非實測」。
+_DIRS = ["北", "東北", "東", "東南", "南", "西南", "西", "西北"]
+
+
+def motion_dir(u_kmh, v_kmh):
+    """移動向量 (u 東、v 北，km/h) → 回波往哪個方向移動；幾乎不動回「原地」。"""
+    speed = math.hypot(u_kmh or 0, v_kmh or 0)
+    if speed < 1:
+        return "原地"
+    bearing = (math.degrees(math.atan2(u_kmh, v_kmh)) + 360) % 360
+    return _DIRS[int((bearing + 22.5) // 45) % 8]
+
+
+def build_card(result, fetched=None):
+    """result: forecast()／run() 的結果 dict。回傳卡片 dict 或 None。"""
+    if not result or not result.get("ok"):
+        return None
+    motion = result.get("motion") or {}
+    u, v = motion.get("u_kmh") or 0, motion.get("v_kmh") or 0
+    speed = motion.get("speed_kmh")
+    if speed is None:
+        speed = round(math.hypot(u, v), 1)
+    acc1h, acc3h = result.get("acc1h"), result.get("acc3h")
+    wet = result.get("wet_at")
+    if wet is None:
+        headline = "未來 3 小時竹東預計無明顯降雨"
+    elif wet == 0:
+        headline = "現在竹東已有降雨回波"
+    else:
+        headline = f"約 {wet} 分鐘後竹東可能開始有雨"
+    direction = motion_dir(u, v)
+    move = "回波幾乎不動" if direction == "原地" else f"回波以每小時約 {speed} 公里往{direction}移動"
+    verify = result.get("verify") or {}
+    csi = verify.get("csi20")
+    detail = (f"0–1 小時累積約 {acc1h} mm、0–3 小時約 {acc3h} mm。{move}"
+              f"（移動估計信心 {motion.get('conf')}）。"
+              + (f"自我檢驗：1 小時外推 CSI {csi}（20 dBZ）。" if csi is not None else ""))
+    return {"label": "雷達外推、非實測", "time": result.get("time"), "fetched": fetched,
+            "acc1h_mm": acc1h, "acc3h_mm": acc3h, "wet_at_min": wet,
+            "motion_kmh": speed, "motion_dir": direction, "motion_conf": motion.get("conf"),
+            "headline": headline, "detail": detail,
+            "verify_csi20": csi, "verify_csi30": verify.get("csi30")}
+
+
 def point_dbz(b, home, sx=0.0, sy=0.0):
     ci, cj = index_of(b, home)
     best = 0
@@ -223,6 +269,9 @@ def run(g, dlat, dlon, state_path, out_path, home, now=None):
     if check:
         result["verify"] = check
     result["frames"] = len(kept)
+    # P2-1：外推結果一併附上文字卡（build_card）；沒有外推結果時 card 為 None，
+    # 前端讀到就自動隱藏卡片，不顯示「無資料」佔位。
+    result["card"] = build_card(result, fetched=now.isoformat(timespec="seconds") if now else None)
     if out_path:
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, separators=(",", ":"))

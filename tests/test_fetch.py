@@ -40,6 +40,26 @@ class T(unittest.TestCase):
         self.assertFalse(out["obs.json"]["rain"]["ok"])
         self.assertFalse(out["forecast.json"]["hourly"]["ok"])
 
+    def test_section_writes_id(self):
+        # P1-5：section() 有給 dataset 就寫入 id，失敗時也寫（前端顯示的是回傳值本身）。
+        ok = fetch.section(lambda: {"x": 1}, "F-D0047-009")
+        self.assertEqual(ok["id"], "F-D0047-009")
+        self.assertTrue(ok["ok"])
+        bad = fetch.section(lambda: (_ for _ in ()).throw(ValueError("空")), "F-D0047-011")
+        self.assertEqual(bad["id"], "F-D0047-011")
+        self.assertFalse(bad["ok"])
+        self.assertNotIn("id", fetch.section(lambda: {"x": 1}))
+
+    def test_build_forecast_ids(self):
+        # P1-5：forecast.json 的 hourly/weekly 一定有 id，不再靠前端 fallback 假裝。
+        def f(ds, p):
+            if ds.startswith("O-"):
+                return {"Station": [st(WeatherElement={"AirTemperature": "20.1"})]}
+            return {"Locations": []}
+        out = fetch.build(f)
+        self.assertEqual(out["forecast.json"]["hourly"]["id"], "F-D0047-009")
+        self.assertEqual(out["forecast.json"]["weekly"]["id"], "F-D0047-011")
+
     def test_typhoon(self):
         fx = {"DateTime": "2026-12-08T14:00:00+08:00", "CoordinateLatitude": "18.0", "CoordinateLongitude": "130.0",
               "Circle15ms": {"Radius": "150"}}
