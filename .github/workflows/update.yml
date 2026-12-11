@@ -57,6 +57,13 @@ jobs:
           LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           SITE_URL: https://like25201.github.io/weather-zhudong/
+      # 測試依賴必須在測試步驟前裝好：#475 的教訓——測試先跑、Pillow 與字型後裝，
+      # 畫圖測試只能跳過，CI 根本沒測到畫圖邏輯；裝失敗也不擋部署（測試會跳過）。
+      # 排在「下雨判斷與通知」之後：通知要最快，不能等安裝。
+      - name: 安裝測試依賴（Pillow 與字型；須在測試步驟前）
+        run: pip install -q pillow && sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+        continue-on-error: true
+        timeout-minutes: 5
       - run: python -m unittest discover -s tests
       - name: LINE 測試推播
         if: ${{ inputs.test_line == true }}

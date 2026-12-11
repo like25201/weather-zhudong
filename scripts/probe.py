@@ -13,7 +13,10 @@ DATASETS = ([f"F-C0035-{n:03d}" for n in range(1, 31)] + [f"F-B0046-{n:03d}" for
 import datetime as _dt
 _T = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8))).strftime("%Y%m%d%H%M")
 IMAGES = ([f"https://www.cwa.gov.tw/Data/fcst_img/QPF_ChFcstPrecip_6_{h:02d}.png?T={_T}" for h in range(6, 49, 6)]
-          + [f"https://www.cwa.gov.tw/Data/fcst_img/QPF_ChFcstPrecip_12_{h:02d}.png?T={_T}" for h in range(12, 49, 12)])
+          + [f"https://www.cwa.gov.tw/Data/fcst_img/QPF_ChFcstPrecip_12_{h:02d}.png?T={_T}" for h in range(12, 49, 12)]
+          # 3h 也要探：2026-12-11 證實站上 3h 圖是 2026/10/24 的舊檔，
+          # 只看「存在」不夠，要看 image() 印的 Last-Modified（更新=）新不新。
+          + [f"https://www.cwa.gov.tw/Data/fcst_img/QPF_ChFcstPrecip_3_{h:02d}.png?T={_T}" for h in range(3, 13, 3)])
 
 
 def grab(url, method="GET", limit=6000):

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """抓氣象署開放資料，整理成網頁用的小型 JSON。授權碼只讀環境變數 CWA_API_KEY。"""
+import email.utils
 import json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -282,6 +283,89 @@ def download(url, timeout=15):
         raise RuntimeError(f"下載失敗 {getattr(e, 'code', type(e).__name__)}")
 
 
+# 公開圖新舊上限（小時）：氣象署 QPF 一天發布 4 次，超過 12 小時沒更新就是舊檔。
+# 實證（2026-12-11，Liu 截圖）：網站上的 3h 公開圖印著發布時間 2026/10/24 17:30，
+# 警報期後舊檔一直留在伺服器上；只驗 PNG 與大小攔不到這種舊圖，一定要看時間。
+PUBLIC_MAX_AGE_HOURS = 12
+
+
+def download_meta(url, timeout=15):
+    """下載並回傳 (body, last_modified)。last_modified 是 aware datetime，
+    伺服器沒給或解析失敗就是 None（呼叫端當成無法驗證新舊處理）。"""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            dt = None
+            lm = r.headers.get("Last-Modified")
+            if lm:
+                try:
+                    dt = email.utils.parsedate_to_datetime(lm)
+                except (TypeError, ValueError):
+                    dt = None
+            return r.read(), dt
+    except Exception as e:               # 不可印出 url（含授權碼）
+        raise RuntimeError(f"下載失敗 {getattr(e, 'code', type(e).__name__)}")
+
+
+def _public_result(result):
+    """假 get 可能回 bytes（舊寫法）或 (bytes, last_modified)；統一成 (body, lastmod)。"""
+    if isinstance(result, tuple):
+        body, lm = result
+        return body, lm
+    return result, None
+
+
+def _qpf_public(outdir, entries, url_template, prefix, min_bytes, get, budget, clock, now_fn):
+    """網站公開 QPF 圖共用下載邏輯（6h 與 3h 皆用此函式）。
+    單張失敗只跳過該張；全部失敗回 []（不丟例外、不擋部署）。
+    每張驗 PNG magic、檔案不得小於 min_bytes，並且驗 Last-Modified 新舊：
+    超過 PUBLIC_MAX_AGE_HOURS 就視為警報期後未更新的舊檔，跳過該張並刪掉
+    站內可能殘留的舊檔；新鮮的圖把 Last-Modified 寫成 issued（+08:00），
+    前端既有的 24 小時過濾才攔得到。沒有 Last-Modified 就接受並印警告
+    （沿用舊行為，不因伺服器少給一個標頭就整組停擺）。"""
+    start, out, errs = clock(), [], []
+    os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
+    now = now_fn()
+    for i, entry in enumerate(entries):
+        hour, label = entry["hour"], entry["label"]
+        name = f"qpf/{prefix}-{i}.png"
+        try:
+            if clock() - start > budget:
+                raise RuntimeError("超過時間上限")
+            # ?T=<時間戳> 快取參數：與 probe.py 同一寫法，舊的 .jpg 不帶參數會 404。
+            url = url_template.format(h=hour) + "?T=" + str(int(time.time()))
+            body, lastmod = _public_result(get(url))
+            if not body.startswith(b"\x89PNG"):
+                raise ValueError("下載到的不是 PNG")
+            if len(body) < min_bytes:
+                raise ValueError(f"檔案過小（{len(body)} bytes），疑似縮圖而非 1245×1500 預報圖")
+            issued = None
+            if lastmod is not None:
+                if lastmod.tzinfo is None:
+                    lastmod = lastmod.replace(tzinfo=timezone.utc)
+                age_h = (now - lastmod).total_seconds() / 3600
+                if age_h > PUBLIC_MAX_AGE_HOURS:
+                    print(f"公開圖 {label} 過舊跳過：Last-Modified {lastmod.isoformat()}，距今 {age_h:.1f} 小時")
+                    errs.append(f"{label} 過舊跳過")
+                    try:
+                        os.remove(os.path.join(outdir, name))
+                    except OSError:
+                        pass
+                    continue
+                issued = lastmod.astimezone(TPE).isoformat(timespec="seconds")
+            else:
+                print(f"公開圖 {label} 無 Last-Modified，無法驗證新舊，沿用舊行為")
+            with open(os.path.join(outdir, name), "wb") as f:
+                f.write(body)
+            out.append({"label": label, "file": name, "issued": issued,
+                        "group": entry["group"], "source": "public"})
+        except Exception as e:
+            errs.append(f"{label} {e}")
+            print(f"公開圖 {label} 失敗：{e}")
+    if errs:
+        print("公開圖部分失敗：", "；".join(errs))
+    return out
+
+
 def qpf_maps(key, outdir, get=download, budget=60, clock=time.monotonic):
     """下載預報圖到 outdir/qpf/。單張失敗不影響其他張；全部失敗才丟錯。總時間有上限，避免拖住通知。"""
     start, out, errs = clock(), [], []
@@ -320,48 +404,27 @@ def qpf_maps(key, outdir, get=download, budget=60, clock=time.monotonic):
     return out
 
 
-def qpf_public_6h(outdir, get=download, budget=60, clock=time.monotonic):
+def qpf_public_6h(outdir, get=download_meta, budget=60, clock=time.monotonic, now_fn=None):
     """B 方案：下載氣象署網站公開 6h QPF 圖到 outdir/qpf/6h-{i}.png（i=0..7，
     與 File API 的 qpf/0.png..3.png 檔名不同，不會互蓋）。
     單張失敗只跳過該張；全部失敗回 []（不丟例外、不擋部署）。
-    每張驗 PNG magic 且檔案不得小於 QPF_PUBLIC_6H_MIN_BYTES，避免把縮圖當預報圖存下。
-    get 可換假函式（測試用），簽名與 qpf_maps 的 get 相同：get(url) -> bytes。"""
-    start, out, errs = clock(), [], []
-    os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
-    for i, entry in enumerate(QPF_PUBLIC_6H):
-        hour, label = entry["hour"], entry["label"]
-        try:
-            if clock() - start > budget:
-                raise RuntimeError("超過時間上限")
-            # ?T=<時間戳> 快取參數：與 probe.py 同一寫法，舊的 .jpg 不帶參數會 404。
-            url = QPF_PUBLIC_6H_URL.format(h=hour) + "?T=" + str(int(time.time()))
-            body = get(url)
-            if not body.startswith(b"\x89PNG"):
-                raise ValueError("下載到的不是 PNG")
-            if len(body) < QPF_PUBLIC_6H_MIN_BYTES:
-                raise ValueError(f"檔案過小（{len(body)} bytes），疑似縮圖而非 1245×1500 預報圖")
-            name = f"qpf/6h-{i}.png"
-            with open(os.path.join(outdir, name), "wb") as f:
-                f.write(body)
-            out.append({"label": label, "file": name, "issued": None,
-                        "group": "6h", "source": "public"})
-        except Exception as e:
-            errs.append(f"{label} {e}")
-            print(f"公開 6h 圖 {label} 失敗：{e}")
-    if errs:
-        print("公開 6h 圖部分失敗：", "；".join(errs))
-    return out
+    每張驗 PNG magic、檔案不得小於 QPF_PUBLIC_6H_MIN_BYTES，並且驗
+    Last-Modified 新舊（超過 PUBLIC_MAX_AGE_HOURS 就跳過，見 _qpf_public）。
+    get 可換假函式（測試用）：回 bytes 或 (bytes, last_modified) 皆可；
+    now_fn 可換固定時間（測試用），預設為現在 UTC。"""
+    return _qpf_public(outdir, QPF_PUBLIC_6H, QPF_PUBLIC_6H_URL, "6h",
+                       QPF_PUBLIC_6H_MIN_BYTES, get, budget, clock,
+                       now_fn or (lambda: datetime.now(timezone.utc)))
 
 
 # P2-2：逐 3 小時 QPF（僅颱風／大規模豪雨期間才有，見 QPF 產品說明 6-2-3）。
 # 與 B 方案 6h 相同機制：氣象署 QPF 頁 JS 的公開圖樣式
 #   QPF_ChFcstPrecip_3_03.png … _3_12.png，抓取加 ?T= 快取參數，
 # Actions 下載後存成站內檔案，前端永不 hotlink。
-# 驗證狀態（2026-12-11，誠實記錄）：3h 網址樣式取自審查報告 §3 方案 B
-# （QPF 頁 JS  pattern），本次嘗試用 browser.open 開一張 3h PNG，
-# 回傳 service_status 200 但「沒有可抽取的文字」——二進位 PNG 本來就抽不出文字，
-# 所以這不算一次即時驗證。真正的驗證是部署後第一輪 Actions 日誌（見 README）。
-# 平日這些圖不存在 → qpf_public_3h() 靜默回 []，12h／6h 完全不受影響。
+# 驗證狀態（2026-12-11，更正）：3h 檔案平日確實存在，但那是警報期後未更新的
+# 舊檔——Liu 截圖證實圖內印著發布時間 2026/10/24 17:30。舊版只驗 PNG 與大小，
+# 攔不到這種舊圖；本次修正改驗 Last-Modified（見 _qpf_public），過舊就整組
+# 靜默回 []，12h／6h 完全不受影響；警報期間氣象署更新檔案後，該組自動重新出現。
 QPF_PUBLIC_3H_URL = "https://www.cwa.gov.tw/Data/fcst_img/QPF_ChFcstPrecip_3_{h:02d}.png"
 QPF_PUBLIC_3H = [
     {"hour": h, "label": f"{h - 3}–{h} 小時", "group": "3h", "source": "public"}
@@ -371,35 +434,19 @@ QPF_PUBLIC_3H = [
 QPF_PUBLIC_3H_MIN_BYTES = QPF_PUBLIC_6H_MIN_BYTES
 
 
-def qpf_public_3h(outdir, get=download, budget=60, clock=time.monotonic):
+def qpf_public_3h(outdir, get=download_meta, budget=60, clock=time.monotonic, now_fn=None):
     """P2-2：下載氣象署網站公開 3h QPF 圖到 outdir/qpf/3h-{i}.png（i=0..3，
     與 qpf/0.png..3.png、qpf/6h-*.png 檔名都不同，不會互蓋）。
     單張失敗只跳過該張；全部失敗回 []（不丟例外、不擋部署）。
-    每張驗 PNG magic 且檔案不得小於 QPF_PUBLIC_3H_MIN_BYTES。"""
-    start, out, errs = clock(), [], []
-    os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
-    for i, entry in enumerate(QPF_PUBLIC_3H):
-        hour, label = entry["hour"], entry["label"]
-        try:
-            if clock() - start > budget:
-                raise RuntimeError("超過時間上限")
-            url = QPF_PUBLIC_3H_URL.format(h=hour) + "?T=" + str(int(time.time()))
-            body = get(url)
-            if not body.startswith(b"\x89PNG"):
-                raise ValueError("下載到的不是 PNG")
-            if len(body) < QPF_PUBLIC_3H_MIN_BYTES:
-                raise ValueError(f"檔案過小（{len(body)} bytes），疑似縮圖而非 1245×1500 預報圖")
-            name = f"qpf/3h-{i}.png"
-            with open(os.path.join(outdir, name), "wb") as f:
-                f.write(body)
-            out.append({"label": label, "file": name, "issued": None,
-                        "group": "3h", "source": "public"})
-        except Exception as e:
-            errs.append(f"{label} {e}")
-            print(f"公開 3h 圖 {label} 失敗：{e}")
-    if errs:
-        print("公開 3h 圖部分失敗：", "；".join(errs))
-    return out
+    每張驗 PNG magic、檔案不得小於 QPF_PUBLIC_3H_MIN_BYTES，並且驗
+    Last-Modified 新舊（見 _qpf_public）。
+    更正（2026-12-11）：3h 圖不是「平日也有發布」——檔案平日確實存在，
+    但那是警報期後未更新的舊檔（實證：2026/10/24 17:30 的報別還掛在站上），
+    所以過舊的整組跳過、前端不顯示，才是正確行為；警報期間氣象署更新後，
+    該組會自動重新出現。"""
+    return _qpf_public(outdir, QPF_PUBLIC_3H, QPF_PUBLIC_3H_URL, "3h",
+                       QPF_PUBLIC_3H_MIN_BYTES, get, budget, clock,
+                       now_fn or (lambda: datetime.now(timezone.utc)))
 
 
 def build(fetch):

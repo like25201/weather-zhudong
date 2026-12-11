@@ -92,6 +92,10 @@ class Cool(unittest.TestCase):
             import PIL  # noqa
         except ImportError:
             self.skipTest("no pillow")
+        # 字型也是環境依賴：#475 的教訓——測試步驟時字型未必已裝，
+        # 缺字型就跳過，不要硬失敗（workflow 已改成測試前先裝字型）。
+        if not os.path.exists("/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc"):
+            self.skipTest("沒有 NotoSansCJK-Black 字型")
         row = [{"name": n, "lo": 18, "hi": 26} for n, _ in morning.REGIONS]
         reg = [{"name": n, "lo": 16, "hi": 21, "pops": [60, 20, None], "wx": ["陰"]} for n, _ in morning.REGIONS]
         p = os.path.join(self.out, "x.jpg")
