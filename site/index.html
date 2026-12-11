@@ -57,9 +57,9 @@
   </section>
   <section class="card ncdr" id="ncdr-card">
     <h2>2–6 小時：NCDR 落雨小幫手</h2>
-    <p>本站負責 2 小時以內：即時雷達觀測、未來 1 小時雨量格點、上面這張 0–3 小時雷達外推；再往後看明天，颱風降雨頁有 6 小時與 12 小時定量降水預報圖。</p>
+    <p>本站負責 2 小時以內：即時雷達觀測、未來 1 小時雨量格點、上面這張 0–3 小時雷達外推；再往後看明天，降雨預報頁有 6 小時與 12 小時定量降水預報圖。</p>
     <p>中間的 2–6 小時，本站沒有自己的預報，請看 NCDR 落雨小幫手：它是 AI 降雨預警，範圍已延長到 6 小時，正好補上這段空缺。</p>
-    <p>什麼時候看哪邊：接下來 1 小時會不會下，看本站雷達頁；2–6 小時後會不會下、雨勢多大，看落雨小幫手；明天以後，看颱風降雨頁的 QPF 圖。</p>
+    <p>什麼時候看哪邊：接下來 1 小時會不會下，看本站雷達頁；2–6 小時後會不會下、雨勢多大，看落雨小幫手；明天以後，看降雨預報頁的 QPF 圖。</p>
     <a class="pill" href="https://watch.ncdr.nat.gov.tw/watch_page_rain" target="_blank" rel="noopener">開啟 NCDR 落雨小幫手（另開新頁）</a>
     <p class="src">外部連結，前往 NCDR 網站；本站不嵌入對方頁面。</p>
   </section>
@@ -69,12 +69,17 @@
   <section class="card"><h2>颱風</h2><div id="tyinfo"></div><p class="src" id="tysrc"></p></section>
   <div id="tmap" class="map"></div>
   <p class="src">實線：過去路徑。虛線：預報路徑。藍圈：七級風暴風半徑。橘圈：預報 70% 機率範圍。</p>
-  <section class="card"><h2>降雨預報圖</h2>
-    <div class="chips" id="qchipsComp" hidden></div>
-    <div class="chips" id="qchips"></div>
-    <div class="chips" id="qchips6" hidden></div>
-    <div class="chips" id="qchips3" hidden></div>
-    <div id="qbox"></div>
+</main>
+
+<main id="rain" hidden>
+  <section class="card"><h2>降雨預報</h2>
+    <p class="src">想看什麼時候下雨，選那個時段</p>
+    <select id="qsel" aria-label="選擇降雨預報時段"></select>
+    <div class="qpfnav" id="qboxwrap">
+      <button id="qprev" class="qpfarrow" aria-label="上一張">‹</button>
+      <div id="qbox"></div>
+      <button id="qnext" class="qpfarrow" aria-label="下一張">›</button>
+    </div>
     <p class="src" id="qsrc"></p>
     <a class="pill" href="https://www.cwa.gov.tw/V8/C/P/QPF.html" target="_blank" rel="noopener">開啟氣象署定量降水預報</a></section>
 </main>
@@ -102,7 +107,8 @@
   <button data-tab="home" class="on">首頁</button>
   <button data-tab="radar">雷達</button>
   <button data-tab="obs">觀測</button>
-  <button data-tab="typhoon">颱風降雨</button>
+  <button data-tab="typhoon">颱風</button>
+  <button data-tab="rain">降雨預報</button>
 </nav>
 <script src="vendor/leaflet.js"></script>
 <script src="app.js"></script>

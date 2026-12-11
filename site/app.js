@@ -567,56 +567,113 @@ const qpfSpan = (m, base) => {
   const a = tw(base + n[1]*3600e3), b = tw(base + n[2]*3600e3);
   return day(a) === day(b) ? `${day(a)} ${hm(a)}–${hm(b)}` : `${day(a)} ${hm(a)}–${day(b)} ${hm(b)}`;
 };
+/* ---------- 降雨預報圖（P4：下拉選單） ---------- */
+/* 21 顆按鈕收成一個 <select id="qsel">：分組為併圖版／逐 12／逐 6／逐 3 小時，
+   沒有圖的組整個 optgroup 不出現。扁平清單的順序就是下拉選單的順序，
+   也是 ‹ › 箭頭與左右滑動的移動順序。 */
+function qpfOptions(list, comps, labelFn) {
+  const opts = [];
+  comps.forEach((c, i) => opts.push({kind:"comp", ref:i, label:c.label}));
+  const byGroup = {"12h": [], "6h": [], "3h": []};
+  list.forEach((m, i) => byGroup[qpfGroup(m)].push(i));
+  for (const g of ["12h", "6h", "3h"])
+    byGroup[g].forEach(i => opts.push({kind:"single", ref:i, label:labelFn(i), group:g}));
+  return opts;
+}
+/* 上一步／下一步（P4）：在扁平清單裡移動；到頭就停，不循環。動不了回 null。 */
+function qpfStep(cur, dir, n) {
+  const next = cur + dir;
+  return (next < 0 || next >= n) ? null : next;
+}
+let qpfOpts = [], qpfCur = 0, qpfSwipeX = 0, qpfSwipeY = 0, qpfSwallowUntil = 0;
+function qpfApply(i) {
+  const o = qpfOpts[i];
+  if (!o) return;
+  state.compSeen = true;
+  if (o.kind === "comp") state.comp = o.ref;
+  else { state.comp = null; state.qpf = o.ref; }
+  renderMaps();
+}
+function qpfMove(dir) {
+  const next = qpfStep(qpfCur, dir, qpfOpts.length);
+  if (next != null) qpfApply(next);
+}
+function qpfWire() {
+  const box = $("qboxwrap");
+  if (!box || box.dataset.swired) return;
+  box.dataset.swired = "1";
+  box.addEventListener("touchstart", e => {
+    const t = e.changedTouches[0];
+    qpfSwipeX = t.clientX; qpfSwipeY = t.clientY;
+  }, {passive:true});
+  box.addEventListener("touchend", e => {
+    const t = e.changedTouches[0], dx = t.clientX - qpfSwipeX, dy = t.clientY - qpfSwipeY;
+    if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      qpfSwallowUntil = Date.now() + 400;   // 滑動後的那次 click 不能觸發點圖放大
+      qpfMove(dx < 0 ? 1 : -1);
+    }
+  }, {passive:true});
+  box.addEventListener("click", e => {
+    if (Date.now() < qpfSwallowUntil) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  document.addEventListener("keydown", e => {
+    if ($("rain") && !$("rain").hidden && (e.key === "ArrowLeft" || e.key === "ArrowRight"))
+      qpfMove(e.key === "ArrowLeft" ? -1 : 1);
+  });
+}
 function renderMaps() {
   const sec = state.ty?.maps;
   // 抓取超過 3 小時，或圖資時間超過 24 小時，都不顯示
   const list = sec?.ok && ageMin(sec.fetched) <= 180 ? sec.data.filter(m => !(m.issued && ageMin(m.issued) > 24*60)) : [];
   const comps = state.ty?.composites?.ok && ageMin(state.ty.composites.fetched) <= 180
     ? (state.ty.composites.data || []).filter(m => !(m.issued && ageMin(m.issued) > 24*60)) : [];
-  $("qchips").innerHTML = "";
-  if ($("qchips6")) { $("qchips6").innerHTML = ""; $("qchips6").hidden = true; }
-  if ($("qchips3")) { $("qchips3").innerHTML = ""; $("qchips3").hidden = true; }
-  if ($("qchipsComp")) { $("qchipsComp").innerHTML = ""; $("qchipsComp").hidden = true; }
+  const sel = $("qsel"), box = $("qbox"), cap = $("qsrc");
+  if (!sel || !box || !cap) return;   // 舊快取頁面沒有新版元素時不報錯
   if (!state.compSeen && comps.length) { state.comp = 0; state.compSeen = true; }   // 預設先看併圖，點單張才切走
   if (state.comp != null && state.comp >= comps.length) state.comp = null;
-  if (!list.length && !comps.length) { $("qbox").textContent = NA; $("qsrc").textContent = ""; return; }
-  state.qpf = Math.min(state.qpf || 0, Math.max(0, list.length - 1));
-  const byGroup = { "12h": [], "6h": [], "3h": [] };
-  list.forEach((m, i) => byGroup[qpfGroup(m)].push(i));
-  const base = qpfBase(list), lbl = i => qpfSpan(list[i], base);
-  const pick = k => { state.qpf = +k; state.comp = null; state.compSeen = true; renderMaps(); };
-  if (list.length) {
-    chips("qchips", Object.fromEntries(byGroup["12h"].map(i => [String(i), lbl(i)])), String(state.qpf), pick);
-    if (byGroup["6h"].length && $("qchips6")) {
-      $("qchips6").hidden = false;
-      chips("qchips6", Object.fromEntries(byGroup["6h"].map(i => [String(i), lbl(i)])), String(state.qpf), pick);
-    }
-    if (byGroup["3h"].length && $("qchips3")) {   // P2-2：平日沒有 3h 圖，這列自動隱藏
-      $("qchips3").hidden = false;
-      chips("qchips3", Object.fromEntries(byGroup["3h"].map(i => [String(i), lbl(i)])), String(state.qpf), pick);
-    }
-  }
-  if (comps.length && $("qchipsComp")) {
-    $("qchipsComp").hidden = false;
-    const items = {single:"單張圖", ...Object.fromEntries(comps.map((c, i) => [String(i), esc(c.label)]))};
-    chips("qchipsComp", items, state.comp == null ? "single" : String(state.comp), k => {
-      state.comp = k === "single" ? null : +k; state.compSeen = true; renderMaps();
-    });
-  }
-  if (state.comp != null) {
-    const c = comps[state.comp], src = `data/${c.file}?t=${Date.parse(state.ty.composites.fetched)}`;
-    $("qbox").innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(c.label)}"></a>`;
-    $("qsrc").textContent = `竹東天氣併圖版：本站將氣象署定量降水預報單張圖併排合成，抓取 ${stamp(state.ty.composites.fetched)}。${c.issued ? `圖資時間 ${stamp(c.issued)}。` : "圖資時間不明。"}僅供參考，實際天氣以中央氣象署官網為準。點圖可放大。`;
+  if (!list.length && !comps.length) {
+    sel.innerHTML = ""; sel.disabled = true;
+    box.textContent = NA; cap.textContent = "";
     return;
   }
-  if (!list.length) { $("qbox").textContent = NA; $("qsrc").textContent = ""; return; }
+  sel.disabled = false;
+  state.qpf = Math.min(state.qpf || 0, Math.max(0, list.length - 1));
+  const base = qpfBase(list);
+  qpfOpts = qpfOptions(list, comps, i => qpfSpan(list[i], base));
+  qpfCur = qpfOpts.findIndex(o => o.kind === "comp" ? (state.comp != null && o.ref === state.comp)
+                                                    : (state.comp == null && o.ref === state.qpf));
+  if (qpfCur < 0) qpfCur = 0;
+  // 下拉選單：有圖的組才出現，空組整個 optgroup 不建
+  const groupOf = o => o.kind === "comp" ? "comp" : o.group;
+  const groupLabel = {comp:"併圖版", "12h":"逐 12 小時", "6h":"逐 6 小時", "3h":"逐 3 小時"};
+  const seen = [];
+  sel.innerHTML = qpfOpts.map((o, i) => {
+    const g = groupOf(o);
+    const open = seen.includes(g) ? "" : (seen.push(g), `<optgroup label="${groupLabel[g]}">`);
+    const close = (i === qpfOpts.length - 1 || groupOf(qpfOpts[i+1]) !== g) ? "</optgroup>" : "";
+    return `${open}<option value="${i}"${i === qpfCur ? " selected" : ""}>${esc(o.label)}</option>${close}`;
+  }).join("");
+  sel.onchange = () => qpfApply(+sel.value);
+  const prev = $("qprev"), next = $("qnext");
+  if (prev) { prev.disabled = qpfCur <= 0; prev.onclick = () => qpfMove(-1); }
+  if (next) { next.disabled = qpfCur >= qpfOpts.length - 1; next.onclick = () => qpfMove(1); }
+  qpfWire();
+  if (state.comp != null) {
+    const c = comps[state.comp], src = `data/${c.file}?t=${Date.parse(state.ty.composites.fetched)}`;
+    box.innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(c.label)}"></a>`;
+    cap.textContent = `竹東天氣併圖版：本站將氣象署定量降水預報單張圖併排合成，抓取 ${stamp(state.ty.composites.fetched)}。${c.issued ? `圖資時間 ${stamp(c.issued)}。` : "圖資時間不明。"}僅供參考，實際天氣以中央氣象署官網為準。點圖可放大。`;
+    return;
+  }
+  if (!list.length) { box.textContent = NA; cap.textContent = ""; return; }
   const m = list[state.qpf], src = `data/${m.file}?t=${Date.parse(sec.fetched)}`;
-  $("qbox").innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(m.label)}定量降水預報圖"></a>`;
+  box.innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(m.label)}定量降水預報圖"></a>`;
   // 無資料段數按組計算，不再寫死總數 4；6h 尚未加入時不顯示該組的缺段提示。
+  const byGroup = {"12h": [], "6h": [], "3h": []};
+  list.forEach((x, i) => byGroup[qpfGroup(x)].push(i));
   const missing = Object.entries(byGroup)
     .filter(([g, idx]) => idx.length && qpfExpected[g] > idx.length)
     .map(([g, idx]) => `逐${g.replace("h", "")}小時另有 ${qpfExpected[g] - idx.length} 段無資料`);
-  $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}按鈕上的時間為推算（預報起算 ${base == null ? "不明" : stamp(new Date(base).toISOString())}），有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
+  cap.textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}選單上的時間為推算（預報起算 ${base == null ? "不明" : stamp(new Date(base).toISOString())}），有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
 }
 
 /* ---------- 天氣早報（只顯示今天的） ---------- */
@@ -633,11 +690,12 @@ document.querySelector("nav").onclick = e => {
   const tab = e.target.dataset.tab;
   if (!tab) return;
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
-  for (const id of ["home","radar","obs","typhoon"]) $(id).hidden = id !== tab;
+  for (const id of ["home","radar","obs","typhoon","rain"]) $(id).hidden = id !== tab;
   if (tab === "obs") { if (!map) initMap(); else map.invalidateSize(); renderObs(); }
   if (tab === "radar") { if (!rmap) initRadar(); else rmap.invalidateSize(); renderRadar(); }
   else stopPlay();
   if (tab === "typhoon") { if (!tmap) initTyphoon(); else tmap.invalidateSize(); renderTyphoon(); }
+  if (tab === "rain") renderMaps();
   scrollTo(0,0);
 };
 /* ---------- 換地點 ---------- */

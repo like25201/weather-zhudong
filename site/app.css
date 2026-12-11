@@ -48,3 +48,9 @@ a.pill{display:inline-block;text-decoration:none;color:var(--blue)}
 .ncdr p{margin:6px 0}
 .ncdr .pill{margin-top:6px}
 .newday{border-left:2px dashed #1747A6}
+
+#qsel{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin:6px 0}
+.qpfnav{display:flex;align-items:center;gap:8px;margin:6px 0}
+.qpfnav #qbox{flex:1;min-width:0}
+.qpfarrow{flex:none;width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:20px;line-height:1;cursor:pointer}
+.qpfarrow:disabled{opacity:.35;cursor:default}
