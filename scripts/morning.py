@@ -341,7 +341,8 @@ def counties(records):
 
 
 def surface_chart(key, path, get=fetch.download):
-    """氣象署地面天氣圖。失敗回 None（早報照做）。"""
+    """氣象署地面天氣圖。成功回 (圖檔路徑, 發布時間 datetime 或 None)；失敗回 None（早報照做）。
+    舊寫法只回路徑，build() 會用 _surface_result() 同時相容路徑字串、(路徑, 時間) 與 None。"""
     try:
         q = urllib.parse.urlencode({"Authorization": key, "downloadType": "WEB", "format": "JSON"})
         meta = get(fetch.FILEAPI + "F-C0035-001?" + q).decode("utf-8-sig", "replace")
@@ -351,16 +352,33 @@ def surface_chart(key, path, get=fetch.download):
             raise ValueError("不是圖片")
         with open(path, "wb") as f:
             f.write(body)
-        return path
+        t = re.search(r'(?:IssueTime|DateTime|StartTime|sent)["\']?\s*[>:]\s*["\']?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\+\d\d:\d\d)?)', meta, re.I)
+        issued = None
+        if t:
+            try:
+                issued = datetime.fromisoformat(t.group(1).replace(" ", "T"))
+            except ValueError:
+                issued = None
+        return path, issued
     except Exception as e:
         print("地面天氣圖失敗", type(e).__name__)
         return None
 
 
+def _surface_result(result):
+    """把 surface_chart 的回傳值正規化為 (路徑或 None, 發布時間或 None)。"""
+    if result is None:
+        return None, None
+    if isinstance(result, (tuple, list)):
+        return result[0], (result[1] if len(result) > 1 else None)
+    return result, None
+
+
 def rain_map(outdir, now):
     """回傳 (圖檔路徑或 None, 圖資時間或 None, 是否為今天清晨後的版本)。"""
     maps = ((load(os.path.join(outdir, "typhoon.json"), {}) or {}).get("maps") or {}).get("data") or []
-    m = next((x for x in maps if x["label"].startswith("0")), None)
+    # 必須精確取 "0–12 小時"：舊寫法 startswith("0") 在 6h 圖加入後會誤取 "0–6 小時"。
+    m = next((x for x in maps if x.get("label") in ("0–12 小時", "0-12 小時")), None)
     if not m:
         return None, None, False
     issued = datetime.fromisoformat(m["issued"]) if m.get("issued") else None
@@ -388,9 +406,12 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         first = next(iter(data.values()), {})
         raise ValueError(f"縣市預報不完整：地點 {list(data)[:3]}，要素 {list(first)}")
     os.makedirs(statedir, exist_ok=True)
-    surface = chart(key, os.path.join(statedir, "surface"))
+    surface, surface_issued = _surface_result(chart(key, os.path.join(statedir, "surface")))
+    # 頁腳補齊三個時間（產圖／雨量圖版次／地面圖版次）與免責聲明。
     note = f"產圖 {now:%m/%d %H:%M}"
     note += f"。雨量圖 {issued:%m/%d %H:%M} 版" if issued else "。雨量圖時間不明"
+    note += f"。地面圖 {surface_issued:%m/%d %H:%M} 版" if surface_issued else "。地面圖時間不明"
+    note += "。僅供參考，以中央氣象署官網為準"
     extra = {"overview": overview} if (overview := county_overview(data, now.date().isoformat())) else {}
     draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程

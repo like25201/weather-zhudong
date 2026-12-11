@@ -224,9 +224,25 @@ def section(fn):
 
 
 FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/"
-# 定量降水預報圖（未來 48 小時，每 12 小時一張）
-QPF_MAPS = [("F-C0035-015", "0–12 小時"), ("F-C0035-017", "12–24 小時"),
-            ("F-C0035-023", "24–36 小時"), ("F-C0035-024", "36–48 小時")]
+# 定量降水預報圖（QPF）。每筆：{"dataset": File API 資料集, "label": 顯示時段, "group": "12h" 或 "6h"}。
+# 已確認（2026-12-11 實測線上 typhoon.json，12h 四張皆正常）：F-C0035-015/017/023/024。
+# 未確認：逐 6 小時 8 張的 F-C0035-xxx 編號。無金鑰環境下 File API 一律回 401，
+# 氣象署資料集說明頁又是 JS 渲染、抓不到描述，所以無法在這裡憑空填寫。
+# 正確做法：到 GitHub Actions 手動跑 workflow_dispatch probe:true（見 README / CLAUDE_PROMPT.md），
+# 用 scripts/probe.py 掃描 F-C0035-001..030 的 datasetDescription，確認後再填入 QPF_MAPS_6H。
+# 填寫格式範例（僅供格式參考，編號未確認、不要直接啟用）：
+#   {"dataset": "F-C0035-???", "label": "0–6 小時", "group": "6h"},
+#   {"dataset": "F-C0035-???", "label": "6–12 小時", "group": "6h"}, ... 依此類推到 "42–48 小時"。
+QPF_MAPS_12H = [
+    {"dataset": "F-C0035-015", "label": "0–12 小時", "group": "12h"},
+    {"dataset": "F-C0035-017", "label": "12–24 小時", "group": "12h"},
+    {"dataset": "F-C0035-023", "label": "24–36 小時", "group": "12h"},
+    {"dataset": "F-C0035-024", "label": "36–48 小時", "group": "12h"},
+]
+# 逐 6 小時：編號未確認前保持空清單，qpf_maps() 會自動只跑已確認的 12h 四張。
+QPF_MAPS_6H = []
+# 依賴舊寫法的程式／測試若直接讀 QPF_MAPS，仍拿到 (dataset, label) 形式的 12h 清單。
+QPF_MAPS = [(m["dataset"], m["label"]) for m in QPF_MAPS_12H]
 IMAGE_TYPES = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"))
 
 
@@ -243,7 +259,11 @@ def qpf_maps(key, outdir, get=download, budget=60, clock=time.monotonic):
     start, out, errs = clock(), [], []
     os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
     q = urllib.parse.urlencode({"Authorization": key, "downloadType": "WEB", "format": "JSON"})
-    for i, (dataset, label) in enumerate(QPF_MAPS):
+    # 12h 在前、6h 在後：已上線的 qpf/0.png..3.png 檔名與順序不變，舊前端／舊測試不受影響。
+    all_maps = [{"dataset": m["dataset"], "label": m["label"], "group": m.get("group", "12h")}
+                for m in QPF_MAPS_12H + QPF_MAPS_6H]
+    for i, entry in enumerate(all_maps):
+        dataset, label, group = entry["dataset"], entry["label"], entry["group"]
         try:
             if clock() - start > budget:
                 raise RuntimeError("超過時間上限")
@@ -261,7 +281,7 @@ def qpf_maps(key, outdir, get=download, budget=60, clock=time.monotonic):
             with open(os.path.join(outdir, name), "wb") as f:
                 f.write(body)
             t = re.search(r'(?:IssueTime|DateTime|StartTime|sent)["\']?\s*[>:]\s*["\']?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d)?(?:\+\d\d:\d\d)?)', meta, re.I)
-            out.append({"label": label, "file": name, "issued": t.group(1) if t else None})
+            out.append({"label": label, "file": name, "issued": t.group(1) if t else None, "group": group})
         except Exception as e:
             errs.append(f"{label} {e}")
             print(f"預報圖 {dataset} 失敗：{e}")

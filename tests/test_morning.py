@@ -34,6 +34,16 @@ class Morning(unittest.TestCase):
     def send(self, now, mode="auto", ok=True):
         return morning.push(self.st, now, mode, ENV, sender=lambda *a: ok)
 
+    def test_rain_map_picks_12h_not_6h(self):
+        # 6h 圖加入後，早報雨量圖仍要精確取 "0–12 小時"，不能誤取 "0–6 小時"。
+        morning.dump(os.path.join(self.out, "typhoon.json"), {"maps": {"data": [
+            {"label": "0–6 小時", "file": "qpf/4.png", "issued": "2026-12-10T05:00:00+08:00"},
+            {"label": "0–12 小時", "file": "qpf/0.png", "issued": "2026-12-10T04:55:00+08:00"},
+        ]}})
+        path, issued, fresh = morning.rain_map(self.out, at(5, 40))
+        self.assertTrue(path.endswith("qpf/0.png"))
+        self.assertEqual(issued.hour, 4)
+
     def test_aggregate_missing_is_none(self):
         r = morning.regions({"臺北市": morning.county_summary(morning.counties(records())["臺北市"], "2026-12-10")})
         self.assertEqual(r[0]["pops"], [30, 70, None])

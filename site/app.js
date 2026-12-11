@@ -504,17 +504,37 @@ function renderTyphoon() {
 }
 
 /* ---------- 降雨預報圖 ---------- */
+/* 分組：逐 12 小時 4 張（已確認）與逐 6 小時 8 張（編號待 probe 確認後才加入）。
+   舊資料沒有 group 欄位時，用時段長度推斷：起訖相差 12 小時 → 12h，6 小時 → 6h。 */
+const qpfGroup = m => {
+  if (m.group === "6h" || m.group === "12h") return m.group;
+  const n = String(m.label || "").match(/^(\d+)[–-](\d+)\s*小時/);
+  return n && (+n[2] - +n[1]) === 6 ? "6h" : "12h";
+};
+const qpfExpected = { "12h": 4, "6h": 8 };
 function renderMaps() {
   const sec = state.ty?.maps;
   // 抓取超過 3 小時，或圖資時間超過 24 小時，都不顯示
   const list = sec?.ok && ageMin(sec.fetched) <= 180 ? sec.data.filter(m => !(m.issued && ageMin(m.issued) > 24*60)) : [];
   $("qchips").innerHTML = "";
+  if ($("qchips6")) { $("qchips6").innerHTML = ""; $("qchips6").hidden = true; }
   if (!list.length) { $("qbox").textContent = NA; $("qsrc").textContent = ""; return; }
   state.qpf = Math.min(state.qpf || 0, list.length - 1);
-  chips("qchips", Object.fromEntries(list.map((m,i) => [String(i), esc(m.label)])), String(state.qpf), k => { state.qpf = +k; renderMaps(); });
+  const byGroup = { "12h": [], "6h": [] };
+  list.forEach((m, i) => byGroup[qpfGroup(m)].push(i));
+  const pick = k => { state.qpf = +k; renderMaps(); };
+  chips("qchips", Object.fromEntries(byGroup["12h"].map(i => [String(i), esc(list[i].label)])), String(state.qpf), pick);
+  if (byGroup["6h"].length && $("qchips6")) {
+    $("qchips6").hidden = false;
+    chips("qchips6", Object.fromEntries(byGroup["6h"].map(i => [String(i), esc(list[i].label)])), String(state.qpf), pick);
+  }
   const m = list[state.qpf], src = `data/${m.file}?t=${Date.parse(sec.fetched)}`;
   $("qbox").innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(m.label)}定量降水預報圖"></a>`;
-  $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}有效時段以圖上標示為準。點圖可放大。${list.length < 4 ? `另有 ${4 - list.length} 段無資料。` : ""}`;
+  // 無資料段數按組計算，不再寫死總數 4；6h 尚未加入時不顯示該組的缺段提示。
+  const missing = Object.entries(byGroup)
+    .filter(([g, idx]) => idx.length && qpfExpected[g] > idx.length)
+    .map(([g, idx]) => `逐${g === "6h" ? "6" : "12"}小時另有 ${qpfExpected[g] - idx.length} 段無資料`);
+  $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
 }
 
 /* ---------- 天氣早報（只顯示今天的） ---------- */
