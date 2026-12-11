@@ -18,6 +18,10 @@
   呼叫端（fetch.py main）同樣用 try/except 包住，併圖失敗絕不擋部署。
 """
 import os, re
+from datetime import datetime, timedelta, timezone
+
+TPE = timezone(timedelta(hours=8))
+CYCLES = (2, 8, 14, 20)   # 推算：氣象署每 6 小時一個預報起算時刻（台灣時間 02/08/14/20）
 
 # 本站品牌色（青綠），刻意不用對方的深藍標頭配色。
 BRAND, BRAND_DARK, INK, SUB, FOOT = "#0F766E", "#0B5E57", "#142038", "#55627D", "#6E767B"
@@ -42,6 +46,30 @@ def parse_hours(label):
     """'0–12 小時' / '0-12 小時' -> (0, 12)，解析不到回 None。"""
     m = re.match(r"\s*(\d+)\s*[–\-]\s*(\d+)\s*小時", str(label or ""))
     return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def forecast_base(issued):
+    """由圖資時間（File API 的 Sent）推算預報起算時刻。
+    推算依據：2026-12-11 一張實圖上標示起算 08:00、圖資時間 10:59（發布約 11:30），
+    所以取「圖資時間減 2 小時」之前最近的 02/08/14/20 點。這是推論，只有一個實例佐證，
+    顯示時一律標「推算」，並以圖上標示的有效時間為準。"""
+    try:
+        t = datetime.fromisoformat(str(issued).replace(" ", "T")).astimezone(TPE) - timedelta(hours=2)
+    except (TypeError, ValueError):
+        return None
+    hrs = [h for h in CYCLES if h <= t.hour]
+    day = t.replace(minute=0, second=0, microsecond=0)
+    return day.replace(hour=hrs[-1]) if hrs else (day - timedelta(days=1)).replace(hour=CYCLES[-1])
+
+
+def real_span(label, base):
+    """'0–12 小時' + 起算時刻 -> '12/11 08:00–20:00'；跨日寫 '12/11 20:00–12/12 02:00'。"""
+    hrs = parse_hours(label)
+    if not hrs or base is None:
+        return label
+    a, b = base + timedelta(hours=hrs[0]), base + timedelta(hours=hrs[1])
+    f = lambda d: f"{d.month}/{d.day} {d:%H:%M}"
+    return f"{f(a)}–{b:%H:%M}" if a.date() == b.date() else f"{f(a)}–{f(b)}"
 
 
 def _font(size, weight="Regular"):
@@ -100,6 +128,8 @@ def build_composites(outdir, maps):
         hrs = parse_hours(m.get("label"))
         if hrs and m.get("group") in ("12h", "6h", "3h"):
             by_hours.setdefault(m["group"], {})[hrs] = m
+    first12 = next((m.get("issued") for m in (maps or []) if m.get("group") == "12h" and m.get("issued")), None)
+    base = forecast_base(first12) if first12 else None
     out = []
     for filename, title, group, spans in COMPOSITES:
         tiles = []
@@ -110,7 +140,9 @@ def build_composites(outdir, maps):
             if not m or not path or not os.path.exists(path):
                 ok = False
                 break
-            tiles.append((m["label"], path, m.get("issued")))
+            # 3h 圖的起算時刻沒有佐證，不標真實時間；12h／6h 標（6h 與 12h 同一時間發布，推算同一起算點）
+            shown = real_span(m["label"], base) if group in ("12h", "6h") else m["label"]
+            tiles.append((shown, path, m.get("issued")))
         if not ok:
             print(f"併圖跳過 {filename}：{group} {spans[0][0]}–{spans[-1][1]} 小時缺圖")
             continue

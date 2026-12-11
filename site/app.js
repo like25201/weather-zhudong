@@ -547,6 +547,26 @@ const qpfExpected = { "12h": 4, "6h": 8, "3h": 4 };
 /* 併圖存在 typhoon.json 的 composites.data（fetch.py main 在 qpf_maps() 後產生，
    有 12h 四張才產 composite-12h.png；6h 缺圖就跳過，該組不會出現在清單裡）。
    舊資料沒有 composites 欄位時，併圖列自動隱藏，單張邏輯不變。 */
+/* 預報起算時刻（推算）：圖資時間減 2 小時後，取最近的台灣時間 02/08/14/20 點。
+   只有 2026-12-11 一張實圖佐證，所以畫面一律標「推算」，以圖上有效時間為準。 */
+const qpfBase = list => {
+  const iso = list.find(m => qpfGroup(m) === "12h" && m.issued)?.issued;
+  if (!iso) return null;
+  const t = Date.parse(iso) - 2*3600e3 + 8*3600e3;           // 換成台灣時間的「假 UTC」
+  const hours = [2, 8, 14, 20], d = new Date(t), h = d.getUTCHours();
+  const pick = hours.filter(x => x <= h).pop();
+  const base = pick == null ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - 1, 20)
+                            : Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), pick);
+  return base - 8*3600e3;                                      // 回到真正的時間戳
+};
+const qpfSpan = (m, base) => {
+  const n = String(m.label || "").match(/^(\d+)[–-](\d+)\s*小時/);
+  if (!n || base == null || qpfGroup(m) === "3h") return esc(m.label);
+  const tw = ms => new Date(ms + 8*3600e3), day = d => `${d.getUTCMonth()+1}/${d.getUTCDate()}`;
+  const hm = d => String(d.getUTCHours()).padStart(2, "0") + ":00";
+  const a = tw(base + n[1]*3600e3), b = tw(base + n[2]*3600e3);
+  return day(a) === day(b) ? `${day(a)} ${hm(a)}–${hm(b)}` : `${day(a)} ${hm(a)}–${day(b)} ${hm(b)}`;
+};
 function renderMaps() {
   const sec = state.ty?.maps;
   // 抓取超過 3 小時，或圖資時間超過 24 小時，都不顯示
@@ -557,28 +577,30 @@ function renderMaps() {
   if ($("qchips6")) { $("qchips6").innerHTML = ""; $("qchips6").hidden = true; }
   if ($("qchips3")) { $("qchips3").innerHTML = ""; $("qchips3").hidden = true; }
   if ($("qchipsComp")) { $("qchipsComp").innerHTML = ""; $("qchipsComp").hidden = true; }
+  if (!state.compSeen && comps.length) { state.comp = 0; state.compSeen = true; }   // 預設先看併圖，點單張才切走
   if (state.comp != null && state.comp >= comps.length) state.comp = null;
   if (!list.length && !comps.length) { $("qbox").textContent = NA; $("qsrc").textContent = ""; return; }
   state.qpf = Math.min(state.qpf || 0, Math.max(0, list.length - 1));
   const byGroup = { "12h": [], "6h": [], "3h": [] };
   list.forEach((m, i) => byGroup[qpfGroup(m)].push(i));
-  const pick = k => { state.qpf = +k; state.comp = null; renderMaps(); };
+  const base = qpfBase(list), lbl = i => qpfSpan(list[i], base);
+  const pick = k => { state.qpf = +k; state.comp = null; state.compSeen = true; renderMaps(); };
   if (list.length) {
-    chips("qchips", Object.fromEntries(byGroup["12h"].map(i => [String(i), esc(list[i].label)])), String(state.qpf), pick);
+    chips("qchips", Object.fromEntries(byGroup["12h"].map(i => [String(i), lbl(i)])), String(state.qpf), pick);
     if (byGroup["6h"].length && $("qchips6")) {
       $("qchips6").hidden = false;
-      chips("qchips6", Object.fromEntries(byGroup["6h"].map(i => [String(i), esc(list[i].label)])), String(state.qpf), pick);
+      chips("qchips6", Object.fromEntries(byGroup["6h"].map(i => [String(i), lbl(i)])), String(state.qpf), pick);
     }
     if (byGroup["3h"].length && $("qchips3")) {   // P2-2：平日沒有 3h 圖，這列自動隱藏
       $("qchips3").hidden = false;
-      chips("qchips3", Object.fromEntries(byGroup["3h"].map(i => [String(i), esc(list[i].label)])), String(state.qpf), pick);
+      chips("qchips3", Object.fromEntries(byGroup["3h"].map(i => [String(i), lbl(i)])), String(state.qpf), pick);
     }
   }
   if (comps.length && $("qchipsComp")) {
     $("qchipsComp").hidden = false;
     const items = {single:"單張圖", ...Object.fromEntries(comps.map((c, i) => [String(i), esc(c.label)]))};
     chips("qchipsComp", items, state.comp == null ? "single" : String(state.comp), k => {
-      state.comp = k === "single" ? null : +k; renderMaps();
+      state.comp = k === "single" ? null : +k; state.compSeen = true; renderMaps();
     });
   }
   if (state.comp != null) {
@@ -594,7 +616,7 @@ function renderMaps() {
   const missing = Object.entries(byGroup)
     .filter(([g, idx]) => idx.length && qpfExpected[g] > idx.length)
     .map(([g, idx]) => `逐${g.replace("h", "")}小時另有 ${qpfExpected[g] - idx.length} 段無資料`);
-  $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
+  $("qsrc").textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}按鈕上的時間為推算（預報起算 ${base == null ? "不明" : stamp(new Date(base).toISOString())}），有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
 }
 
 /* ---------- 天氣早報（只顯示今天的） ---------- */
