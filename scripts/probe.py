@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """一次性診斷：找氣象署有沒有 6 小時／更短時的降雨預報資料。只印資料集清單與公開圖檔狀態，不印授權碼。
 用法: CWA_API_KEY=... python scripts/probe.py"""
-import os, re, sys, urllib.parse, urllib.request
+import hashlib, os, re, struct, sys, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/"
@@ -42,6 +42,57 @@ def image(url):
         return f"{url.rsplit('/', 1)[1]} 失敗 {getattr(e, 'code', type(e).__name__)}"
 
 
+def dims(b):
+    """PNG／JPEG 圖寬高（不靠 Pillow）；認不出回 '?'。"""
+    if b[:4] == b"\x89PNG" and len(b) >= 24:
+        return "%dx%d" % struct.unpack(">II", b[16:24])
+    if b[:3] == b"\xff\xd8\xff":
+        i = 2
+        while i + 9 < len(b):
+            if b[i] != 0xFF:
+                i += 1
+                continue
+            m = b[i + 1]
+            if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+                h, w = struct.unpack(">HH", b[i + 5:i + 9])
+                return f"{w}x{h}"
+            i += 2 + struct.unpack(">H", b[i + 2:i + 4])[0]
+    return "?"
+
+
+def fingerprint(url):
+    """完整下載一張圖，回 (大小, 指紋前 12 碼, 寬x高)。公開圖與 S3 檔都不含授權碼。"""
+    try:
+        _, _, b = grab(url, "GET", 20_000_000)
+        return len(b), hashlib.sha256(b).hexdigest()[:12], dims(b)
+    except Exception as e:
+        return None, getattr(e, "code", type(e).__name__), "?"
+
+
+def content_probe(key):
+    """把 F-C0035 裡有圖檔網址的資料集實際下載，和公開 6／12 小時圖比對內容指紋。"""
+    ours = {}
+    for n in range(1, 31):
+        d = f"F-C0035-{n:03d}"
+        q = urllib.parse.urlencode({"Authorization": key, "downloadType": "WEB", "format": "JSON"})
+        try:
+            _, _, body = grab(FILEAPI + d + "?" + q)
+        except Exception:
+            continue
+        urls = [u for u in re.findall(r'https?://[^"<\s\\]+', body.decode("utf-8-sig", "replace")) if "Authorization" not in u]
+        if urls:
+            ours[d] = urls[0].split("?")[0]
+    pub = {u.rsplit("/", 1)[1].split("?")[0]: u for u in IMAGES}
+    with ThreadPoolExecutor(6) as ex:
+        a = dict(zip(ours, ex.map(fingerprint, ours.values())))
+        b = dict(zip(pub, ex.map(fingerprint, pub.values())))
+    for d, (size, h, wh) in a.items():
+        print("內容比對 資料集", d, "大小=", size, "指紋=", h, "尺寸=", wh)
+    for name, (size, h, wh) in b.items():
+        same = [d for d, v in a.items() if v[1] == h and size]
+        print("內容比對 公開圖", name, "大小=", size, "指紋=", h, "尺寸=", wh, "與資料集相同=", same or "無")
+
+
 def main():
     key = os.environ.get("CWA_API_KEY", "").strip()
     if not key:
@@ -56,6 +107,7 @@ def main():
                 found.append(line)
         for line in ex.map(image, IMAGES):
             print("探測圖檔", line)
+    content_probe(key)
     print("=== 摘要：描述提到定量降水／QPF 的資料集（請人工核對 6 小時與時段再填入 QPF_MAPS_6H）===")
     for line in found or ["（無）"]:
         print(line)
