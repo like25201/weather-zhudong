@@ -11,9 +11,9 @@ import notify
 
 START, FALLBACK, END = clock(5, 40), clock(6, 10), clock(8, 0)   # 開始、不再等雨量圖、放棄
 
-REGIONS = [("北～苗", ["臺北市", "新北市", "桃園市", "新竹市", "新竹縣", "苗栗縣"]),
-           ("中～雲", ["臺中市", "彰化縣", "南投縣", "雲林縣"]),
-           ("嘉～屏", ["嘉義市", "嘉義縣", "臺南市", "高雄市", "屏東縣"]),
+REGIONS = [("北、桃", ["臺北市", "新北市", "桃園市"]),
+           ("竹、苗", ["新竹市", "新竹縣", "苗栗縣"]),          # 竹東在這一格
+           ("中～屏", ["臺中市", "彰化縣", "南投縣", "雲林縣", "嘉義市", "嘉義縣", "臺南市", "高雄市", "屏東縣"]),
            ("基、宜", ["基隆市", "宜蘭縣"]),
            ("花、東", ["花蓮縣", "臺東縣"])]
 PERIODS = [(6, 12), (12, 18), (18, 24)]
@@ -212,9 +212,9 @@ def rain_level(mm):
 def rain_levels_legend(d, x, y):
     """右上雨勢圖的五級圖例：每級一個色塊＋名稱＋mm 範圍，畫在 clean_rain() 蓋白的右側空白處。"""
     for i, (name, _lo, _hi, color, rng) in enumerate(RAIN_LEVELS):
-        yy = y + i * 40
-        d.rectangle([x, yy, x + 30, yy + 28], fill=color, outline="#FFFFFF", width=2)
-        d.text((x + 42, yy + 14), f"{name} {rng}", font=font(24), fill=INK2, anchor="lm")
+        yy = y + i * 34
+        d.rectangle([x, yy, x + 24, yy + 24], fill=color, outline="#FFFFFF", width=2)
+        d.text((x + 32, yy + 12), f"{name} {rng}", font=font(21), fill=INK2, anchor="lm")
 
 
 def _nearest_scale_index(rgb):
@@ -392,11 +392,11 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
         if path_ == rainmap and path_ and abs(_ratio(path_) - RAIN_RATIO) < 0.06:
             # P1-2：五級圖例（微／少／中／多／強＋mm 範圍），畫在原圖右側已蓋白的空白處；
             # 不改原圖填色。舊的 16 色細色階 legend() 保留作函式備用，不再畫上圖。
-            rain_levels_legend(d, 880, 470 + UP)
+            rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
     # P1-2：雨勢摘要（今日最大雨量約 XXmm（地區）），全寬置中畫在雙圖下方、五區名稱上方；
     # 26pt 會碰到 52pt 的區名，改用 24pt、y=704+UP（區名頂緣約 722+UP，留空隙）。
     if rain_summary:
-        d.text((540, 704 + UP), rain_summary, font=font(24, "Bold"), fill=INK2, anchor="mm")
+        d.text((540, 712 + UP), rain_summary, font=font(24, "Bold"), fill=INK2, anchor="mm")
     if overview:
         d.text((16, 84 + SURF_H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
         top = 84 + SURF_H + 50
@@ -407,7 +407,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
     w = 1080 / 5
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
-        d.text((x, 748 + UP), r["name"], font=font(52), fill=INK2, anchor="mm")
+        d.text((x, 762 + UP), r["name"], font=font(52), fill=INK2, anchor="mm")
         icon(d, x, 866 + UP, kind(r))
         base = 1080 + UP
         # P1-4：0–100% 刻度底線——50% 與 100% 高度畫淺色橫線；
@@ -418,7 +418,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
         if i == 0:
             # 50%/100% 標在第一區左側（共用刻度）；0% 就是底線本身，不另標（會撞到長條）。
             for frac, tag in ((0.5, "50%"), (1.0, "100%")):
-                d.text((x - 80, base - int(100 * frac * 0.85) - 4), tag, font=font(15), fill=GRAY, anchor="lb")
+                d.text((3, base - int(100 * frac * 0.85) - 4), tag, font=font(15), fill=GRAY, anchor="lb")
         pops = [p for p in r["pops"] if p is not None]
         peak = max(pops) if pops else None
         for j, (p, tag) in enumerate(zip(r["pops"], "早中晚")):
