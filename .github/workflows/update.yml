@@ -61,8 +61,17 @@ jobs:
       # 測試依賴必須在測試步驟前裝好：#475 的教訓——測試先跑、Pillow 與字型後裝，
       # 畫圖測試只能跳過，CI 根本沒測到畫圖邏輯；裝失敗也不擋部署（測試會跳過）。
       # 排在「下雨判斷與通知」之後：通知要最快，不能等安裝。
-      - name: 安裝測試依賴（Pillow 與字型；須在測試步驟前）
-        run: pip install -q pillow && sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+      # 拆成兩步：Pillow（pip，快）與字型（apt，慢）分開，
+      # 字型裝太慢逾時也不能拖垮整輪——測試缺字型會自動跳過、照常部署。
+      # 2026-12-11 19:50 那輪就是 apt 逾時 5 分鐘、環境裝一半、測試硬失敗。
+      - name: 安裝測試依賴 Pillow（須在測試步驟前）
+        run: pip install -q pillow
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: 安裝測試依賴字型（須在測試步驟前；裝不到就跳過畫圖測試）
+        run: |
+          sudo timeout 90 apt-get update -qq || true
+          sudo DEBIAN_FRONTEND=noninteractive timeout 150 apt-get install -y -qq --no-install-recommends fonts-noto-cjk
         continue-on-error: true
         timeout-minutes: 5
       - run: python -m unittest discover -s tests
@@ -181,7 +190,10 @@ jobs:
           MORNING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.morning || 'auto' }}
       - name: 安裝畫圖工具
         if: (steps.mneed.outputs.need == 'true' || steps.cneed.outputs.need == 'true') && steps.fetch.outcome == 'success'
-        run: pip install -q pillow && sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk
+        run: |
+          pip install -q pillow
+          sudo timeout 60 apt-get update -qq || true
+          sudo DEBIAN_FRONTEND=noninteractive timeout 90 apt-get install -y -qq --no-install-recommends fonts-noto-cjk
         continue-on-error: true
         timeout-minutes: 3
       - name: 早報產圖

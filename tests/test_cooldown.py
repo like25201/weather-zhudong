@@ -90,12 +90,16 @@ class Cool(unittest.TestCase):
     def test_render_smoke(self):
         try:
             import PIL  # noqa
-        except ImportError:
+        except Exception:  # 半安裝的 Pillow 也算沒有
             self.skipTest("no pillow")
         # 字型也是環境依賴：#475 的教訓——測試步驟時字型未必已裝，
-        # 缺字型就跳過，不要硬失敗（workflow 已改成測試前先裝字型）。
-        if not os.path.exists("/usr/share/fonts/opentype/noto/NotoSansCJK-Black.ttc"):
-            self.skipTest("沒有 NotoSansCJK-Black 字型")
+        # 缺字型就跳過，不要硬失敗。render() 用到 Regular/Bold/Black/Medium
+        # 四種字重，任一缺失（例如 apt 裝到一半逾時）都要跳過，不能只查 Black。
+        missing = [w for w in ("Regular", "Bold", "Black", "Medium")
+                   if not os.path.exists(
+                       f"/usr/share/fonts/opentype/noto/NotoSansCJK-{w}.ttc")]
+        if missing:
+            self.skipTest(f"沒有 Noto CJK 字型：{', '.join(missing)}")
         row = [{"name": n, "lo": 18, "hi": 26} for n, _ in morning.REGIONS]
         reg = [{"name": n, "lo": 16, "hi": 21, "pops": [60, 20, None], "wx": ["陰"]} for n, _ in morning.REGIONS]
         p = os.path.join(self.out, "x.jpg")

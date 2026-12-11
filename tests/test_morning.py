@@ -5,8 +5,17 @@ import fetch, morning
 try:
     import PIL  # noqa
     HAS_PIL = True
-except ImportError:
+except Exception:  # 半安裝的 Pillow 也算沒有，跳過而非硬失敗
     HAS_PIL = False
+
+
+def has_fonts(*weights):
+    # 畫圖測試要同時有 Pillow 與實際用到的每個字重；缺任一就跳過。
+    # 2026-12-11 19:50 事件：apt 裝字型逾時、Pillow 已裝好，
+    # 只檢查 Pillow 的測試硬失敗，整輪更新被擋下。
+    return HAS_PIL and all(
+        os.path.exists(f"/usr/share/fonts/opentype/noto/NotoSansCJK-{w}.ttc")
+        for w in weights)
 
 at = lambda h, m=0, d=10: datetime(2026, 12, d, h, m, tzinfo=fetch.TPE)
 ENV = {"LINE_TOKEN": "t", "LINE_USER_ID": "u", "SITE_URL": "https://x.invalid/"}
@@ -93,12 +102,8 @@ class Morning(unittest.TestCase):
         self.assertTrue(self.build(at(6, 10)))
 
     def test_real_render(self):
-        try:
-            import PIL  # noqa
-        except ImportError:
-            self.skipTest("沒有 Pillow")
-        if not os.path.exists("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"):
-            self.skipTest("沒有字型")
+        if not has_fonts("Regular", "Bold"):   # render() 兩種字重都用
+            self.skipTest("沒有 Pillow 或 Noto CJK 字型（Regular/Bold）")
         p = os.path.join(self.out, "a.jpg")
         morning.render(p, at(6), morning.regions({}), "x")
         self.assertGreater(os.path.getsize(p), 10000)
@@ -150,7 +155,7 @@ class Morning(unittest.TestCase):
         self.assertEqual(morning.surface_annotations(None), [])
         self.assertEqual(morning.surface_annotations(""), [])
 
-    @unittest.skipUnless(HAS_PIL, "沒有 Pillow")
+    @unittest.skipUnless(has_fonts("Bold"), "沒有 Pillow 或 Noto CJK Bold 字型")
     def test_annotate_surface_counts(self):
         from PIL import Image, ImageDraw
         img = Image.new("RGB", (680, 640), "#FFFFFF")
@@ -161,12 +166,8 @@ class Morning(unittest.TestCase):
 
     # ---- P1-4：早報圖尺寸、頁腳與 LINE 預覽 ----
     def test_real_render_p1_size_and_summary(self):
-        try:
-            import PIL  # noqa
-        except ImportError:
-            self.skipTest("沒有 Pillow")
-        if not os.path.exists("/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"):
-            self.skipTest("沒有字型")
+        if not has_fonts("Regular", "Bold"):   # render() 兩種字重都用
+            self.skipTest("沒有 Pillow 或 Noto CJK 字型（Regular/Bold）")
         from PIL import Image
         p = os.path.join(self.out, "b.jpg")
         morning.render(p, at(6), morning.regions({}), "產圖 12/10 05:40",

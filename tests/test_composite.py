@@ -6,7 +6,7 @@ import composite
 try:
     from PIL import Image
     HAS_PIL = True
-except ImportError:
+except Exception:  # 半安裝的 Pillow 也算沒有，跳過而非硬失敗
     HAS_PIL = False
 
 
