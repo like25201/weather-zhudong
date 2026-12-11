@@ -221,7 +221,7 @@ def previous_frames(site_url):
         return []
 
 
-def run_notify(radar, qpf, state_path, env, now, push=notify.push):
+def run_notify(radar, qpf, state_path, env, now, push=notify.push, log_path=None):
     dbz = radar["data"]["max_dbz"] if radar["ok"] else None
     mm = qpf["data"]["max_mm"] if qpf["ok"] else None
     try:
@@ -231,17 +231,33 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push):
         state = None
     go, state = notify.decide(state, now, dbz, mm)
     print(f"通知判斷 回波={dbz} dBZ 預報雨量={mm} mm 符合條件={go}（門檻 {notify.DBZ_MIN} dBZ／{notify.MM_MIN} mm）"
+          f" 理由={(state.get('decision') or {}).get('reason')}"
           f" 狀態：已通知這場雨={state.get('handled')} 上次通知回波={state.get('level')} 上次有雨={state.get('last_wet')} 今日已通知={state.get('count')} 則")
     pushed = False
     if go and notify.can_send(env):
         if notify.send(env, notify.message(now, dbz, mm, state.get("escalate", False)), state["retry_key"], line=push):
-            state = notify.sent(state)
+            state = notify.sent(state, now)
             pushed = True
             print("已推播")
     elif go:
         print("符合通知條件，但 ntfy／LINE secrets 都未設定")
+    # 決策日誌：每輪一筆（達標與否、理由、狀態），保留最近 288 筆（約 2 天）。
+    # 存在通知狀態裡跨輪保留，並發布成 notify-log.json，漏報時不用翻 Actions 日誌猜。
+    entry = {**(state.get("decision") or {}), "go": go, "pushed": pushed,
+             "handled": state.get("handled"), "level": state.get("level"),
+             "last_wet": state.get("last_wet"), "last_notify": state.get("last_notify"),
+             "count": state.get("count")}
+    state["log"] = (state.get("log") or [])[-287:] + [entry]
     with open(state_path, "w", encoding="utf-8") as f:
         json.dump(state, f)
+    if log_path:
+        try:
+            os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
+            with open(log_path, "w", encoding="utf-8") as f:
+                json.dump({"updated": now.isoformat(timespec="seconds"), "log": state["log"]},
+                          f, ensure_ascii=False, separators=(",", ":"))
+        except OSError as e:
+            print("通知決策日誌寫檔失敗", type(e).__name__)
     return {"key": accuracy.key_of(state["retry_key"]), "dbz": dbz, "mm": mm, "pushed": pushed} if go else None
 
 
@@ -277,7 +293,8 @@ def main(outdir="site/data", state_path="notify-state.json", phase="all"):
         except (OSError, ValueError):
             alert = None
     else:
-        alert = run_notify(radar, qpf, state_path, os.environ, now)       # 先通知，圖檔慢慢抓
+        alert = run_notify(radar, qpf, state_path, os.environ, now,
+                           log_path=os.path.join(outdir, "notify-log.json"))  # 先通知，圖檔慢慢抓
         with open(alert_path, "w", encoding="utf-8") as f:
             json.dump(alert, f)
         try:             # 大雨雨帶提醒（北到中）：失敗不能擋住其他通知與部署
@@ -302,7 +319,9 @@ def main(outdir="site/data", state_path="notify-state.json", phase="all"):
     try:                 # 0～3 小時雷達外推（原型）：失敗不能影響其他資料
         nowcast.run(parse_grid(texts["回波格點"]), DLAT, DLON,
                     os.path.join(os.path.dirname(state_path) or ".", "nowcast-state.json"),
-                    os.path.join(outdir, "nowcast.json"), fetch.HOME, now)
+                    os.path.join(outdir, "nowcast.json"), fetch.HOME, now,
+                    score_path=os.path.join(os.path.dirname(state_path) or ".", "nowcast-score.json"),
+                    site_url=os.environ.get("SITE_URL"))
     except Exception as e:
         print("極短時外推失敗", type(e).__name__)
     def coarse(k, strict):

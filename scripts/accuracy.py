@@ -1,7 +1,10 @@
 """通知準確度紀錄：用竹東 5 公里內的雨量站（任一站有雨就算）對照「1 小時內有沒有下雨」。
 
 alerts[].result：hit 有下雨／false 沒下雨／raining 通知時已在下／unknown 缺資料／None 等待中
-misses[]：沒有事先通知就開始下的雨
+alerts[].result10：同上，但用 10 公里內雨量站驗證（與通知範圍相同）。
+  result（5 公里）回答「家裡有沒有下」，result10 回答「通知範圍內有沒有下」；
+  兩者對照可分辨「雨下在附近沒下到家」與「完全誤報」，不用為了統計去改通知範圍。
+misses[]：沒有事先通知就開始下的雨（5 公里）
 """
 import hashlib, json, os, urllib.error, urllib.request
 from datetime import datetime, timedelta
@@ -9,6 +12,7 @@ from datetime import datetime, timedelta
 from notify import DRY_RESET
 
 STATION_KM = 5
+NOTIFY_KM = 10          # 與 radar.RADIUS_KM 相同，result10 用
 KEEP = timedelta(days=90)
 MIN = timedelta(minutes=1)
 
@@ -17,11 +21,11 @@ def wet(v):
     return v == "T" or (isinstance(v, (int, float)) and v > 0)
 
 
-def sample(obs):
+def sample(obs, km=STATION_KM):
     """竹東 STATION_KM 公里內所有雨量站合併判斷：任一站有雨就算有雨。
     沒雨要「所有站都有資料且都沒雨」才算；有站缺值又沒看到雨，就當沒資料（回 None）。"""
     sec = (obs or {}).get("rain") or {}
-    near = [s for s in sec.get("data") or [] if s["km"] <= STATION_KM]
+    near = [s for s in sec.get("data") or [] if s["km"] <= km]
     if not near:
         return None
     ok = [s for s in near if s.get("time") and s.get("m10") is not None and s.get("h1") is not None]
@@ -48,14 +52,17 @@ def subtract(span, dry):
     return left
 
 
-def update(log, now, alert, smp):
+def update(log, now, alert, smp, smp10=None):
     """alert：這次符合通知條件時的 {key,dbz,mm,pushed}，否則 None。回傳新紀錄。"""
     iso = lambda t: t.isoformat(timespec="seconds")
     at = datetime.fromisoformat
     log = json.loads(json.dumps(log)) if log else {}
-    log = {"since": iso(now), "alerts": [], "misses": [], "dry": [], "last_wet": None, "last_seen": None, **log}
+    log = {"since": iso(now), "alerts": [], "misses": [], "dry": [], "dry10": [],
+           "last_wet": None, "last_seen": None, **log}
     if smp and (now - smp["time"] > 90 * MIN):
         smp = None                                    # 太舊的觀測不能用
+    if smp10 and (now - smp10["time"] > 90 * MIN):
+        smp10 = None
 
     if alert:
         old = next((a for a in log["alerts"] if a["key"] == alert["key"]), None)
@@ -63,33 +70,45 @@ def update(log, now, alert, smp):
             old["pushed"] = old["pushed"] or alert["pushed"]
         else:
             raining = bool(smp and smp["m10"] and now - smp["time"] <= 20 * MIN)
-            log["alerts"].append({**alert, "t": iso(now), "result": "raining" if raining else None})
+            raining10 = bool(smp10 and smp10["m10"] and now - smp10["time"] <= 20 * MIN)
+            log["alerts"].append({**alert, "t": iso(now), "result": "raining" if raining else None,
+                                  "result10": "raining" if raining10 else None})
 
     # 已知沒雨的時段；每筆雨量代表「觀測時間往前 10 分鐘或 1 小時」
-    dry = [(at(x), at(y)) for x, y in log["dry"] if now - at(y) <= timedelta(hours=4)]
-    rained = []                                   # 這次觀測到「某段時間內有下雨」
-    if smp:
-        t = smp["time"]
-        for is_wet, span in ((smp["m10"], 10 * MIN), (smp["h1"], 60 * MIN)):
-            if is_wet:
-                rained.append((t - span, t))
-            else:
-                dry.append((t - span, t))
-    log["dry"] = [[iso(x), iso(y)] for x, y in sorted(set(dry))]
+    def spans(sample_, dry_key):
+        dry_ = [(at(x), at(y)) for x, y in log[dry_key] if now - at(y) <= timedelta(hours=4)]
+        rained_ = []
+        if sample_:
+            t = sample_["time"]
+            for is_wet, span in ((sample_["m10"], 10 * MIN), (sample_["h1"], 60 * MIN)):
+                if is_wet:
+                    rained_.append((t - span, t))
+                else:
+                    dry_.append((t - span, t))
+        log[dry_key] = [[iso(x), iso(y)] for x, y in sorted(set(dry_))]
+        return dry_, rained_
 
-    for a in log["alerts"]:
-        if a["result"]:
-            continue
-        t0 = at(a["t"])
-        t1 = t0 + 60 * MIN
-        for span in rained:
-            left = subtract(span, dry)
-            if left and all(t0 <= x and y <= t1 for x, y in left):   # 雨一定落在通知後 1 小時內
-                a["result"] = "hit"
-        if not a["result"] and not subtract((t0, t1), dry):
-            a["result"] = "false"                  # 整個 1 小時都確認沒雨
-        if not a["result"] and ((smp and smp["time"] >= t1 + 10 * MIN) or now - t0 > timedelta(hours=3)):
-            a["result"] = "unknown"
+    def score(field, dry_, rained_, sample_):
+        for a in log["alerts"]:
+            if a.get(field):
+                continue
+            t0 = at(a["t"])
+            t1 = t0 + 60 * MIN
+            for span in rained_:
+                left = subtract(span, dry_)
+                if left and all(t0 <= x and y <= t1 for x, y in left):   # 雨一定落在通知後 1 小時內
+                    a[field] = "hit"
+            if not a.get(field) and not subtract((t0, t1), dry_):
+                a[field] = "false"                  # 整個 1 小時都確認沒雨
+            if not a.get(field) and ((sample_ and sample_["time"] >= t1 + 10 * MIN)
+                                     or now - t0 > timedelta(hours=3)):
+                a[field] = "unknown"
+
+    dry, rained = spans(smp, "dry")
+    score("result", dry, rained, smp)
+    if smp10 is not None or log["dry10"]:
+        dry10, rained10 = spans(smp10, "dry10")
+        score("result10", dry10, rained10, smp10)
 
     if smp and (not log["last_seen"] or smp["time"] > at(log["last_seen"])):
         t = smp["time"]
@@ -142,10 +161,11 @@ def load(path, site_url, opener=urllib.request.urlopen):
 def run(outdir, path, site_url, now, alert):
     try:
         with open(os.path.join(outdir, "obs.json"), encoding="utf-8") as f:
-            smp = sample(json.load(f))
+            obs = json.load(f)
+        smp, smp10 = sample(obs), sample(obs, NOTIFY_KM)
     except (OSError, ValueError):
-        smp = None
-    log = update(load(path, site_url), now, alert, smp)
+        smp = smp10 = None
+    log = update(load(path, site_url), now, alert, smp, smp10)
     os.makedirs(outdir, exist_ok=True)
     for p in (path, os.path.join(outdir, "accuracy.json")):
         with open(p, "w", encoding="utf-8") as f:

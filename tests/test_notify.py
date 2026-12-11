@@ -32,8 +32,10 @@ class T(unittest.TestCase):
         self.assertEqual(run([(h(0), 20, 2.9)])[0], [])
 
     def test_one_per_rain_event(self):
-        ev = [(h(i / 6), 40, None) for i in range(30)]       # 連下 5 小時
-        self.assertEqual(run(ev)[0], [h(0)])
+        # 連下 5 小時：同一場雨只通知一次，但壓制上限 3 小時，滿 3 小時重新提醒一次
+        # （2026-12-11 06:27 漏報教訓，見 notify.REMIND_AFTER）
+        ev = [(h(i / 6), 40, None) for i in range(30)]
+        self.assertEqual(run(ev)[0], [h(0), h(3)])
 
     def test_dry_reset(self):
         m = lambda n: T0 + timedelta(minutes=n)

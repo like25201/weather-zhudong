@@ -5,7 +5,7 @@
 再把最新一張依該向量往前推，得到竹東未來 3 小時每 10 分鐘的回波與雨強。
 限制：只會平移，不會生成、增強或消散對流；準確度未經驗證，每次執行會用歷史幀自我檢驗並印出。
 """
-import json, math, os
+import json, math, os, urllib.error, urllib.request
 from datetime import datetime, timedelta
 
 BOX = (23.0, 26.0, 119.5, 122.5)     # 南、北、西、東；涵蓋北中部與外海
@@ -194,8 +194,8 @@ def forecast(b, motion, home, leads=LEADS):
             "series": series, "wet_at": wet, "acc1h": acc(60), "acc3h": acc(180)}
 
 
-def csi(pred, actual, thr):
-    """臨界成功指數：命中 /（命中＋漏報＋誤報）；兩邊都沒有回波時回 None。"""
+def csi_counts(pred, actual, thr):
+    """CSI 的原始計數 {hit, miss, fa}；累積多輪時要用計數加總，不能平均每輪的比值。"""
     hit = miss = fa = 0
     for rp, ra in zip(pred["v"], actual["v"]):
         for p, a in zip(rp, ra):
@@ -205,7 +205,14 @@ def csi(pred, actual, thr):
                 miss += 1
             elif p >= thr:
                 fa += 1
-    return None if hit + miss + fa == 0 else round(hit / (hit + miss + fa), 2)
+    return {"hit": hit, "miss": miss, "fa": fa}
+
+
+def csi(pred, actual, thr):
+    """臨界成功指數：命中 /（命中＋漏報＋誤報）；兩邊都沒有回波時回 None。"""
+    c = csi_counts(pred, actual, thr)
+    total = c["hit"] + c["miss"] + c["fa"]
+    return None if total == 0 else round(c["hit"] / total, 2)
 
 
 def _t(w):
@@ -234,6 +241,8 @@ def verify(frames, home, lead_min=60):
     for thr in (WET_DBZ, 30):
         out[f"csi{thr}"] = csi(pred, now, thr)
         out[f"persist{thr}"] = csi(base, now, thr)          # 不動的對照組：外推要贏過它才有意義
+        out[f"counts{thr}"] = csi_counts(pred, now, thr)
+        out[f"pcounts{thr}"] = csi_counts(base, now, thr)
     return out
 
 
@@ -251,7 +260,112 @@ def save_frames(path, frames):
         json.dump(frames, f, separators=(",", ":"))
 
 
-def run(g, dlat, dlon, state_path, out_path, home, now=None):
+# ---------- 外推分數累積（真實降雨命中率） ----------
+# 以前 verify() 每輪算完就丟，只剩 nowcast.json 裡最新一筆，無法累積成命中率。
+# 現在把每輪的自我檢驗計數與竹東點預測存下來，之後用實際雷達幀評分：
+#   verify[]：1 小時外推 vs 實況的 CSI 原始計數（外推與「不動」對照組），保留 14 天。
+#   preds[] ：每輪竹東點預測（各 lead 的 dBZ），lead 到期後用當時雷達幀評 hit/miss/fa/cn。
+# 注意：點評分對照的是雷達回波（>=20 dBZ），不是雨量站；雨量站對照的是通知準確度（accuracy.py）。
+SCORE_LEADS = (30, 60, 120, 180)
+SCORE_KEEP = timedelta(days=14)
+PRED_KEEP = timedelta(days=3)
+
+
+def _empty_score():
+    return {"since": None, "verify": [], "preds": [],
+            "point": {str(m): {"hit": 0, "miss": 0, "fa": 0, "cn": 0, "expired": 0} for m in SCORE_LEADS}}
+
+
+def update_score(log, result, frames, home, now=None):
+    """把這輪的 verify 與點預測併入分數紀錄，並評分已到期的舊預測。回傳新紀錄（不改輸入）。"""
+    log = json.loads(json.dumps(log)) if log else _empty_score()
+    for k, v in _empty_score().items():
+        log.setdefault(k, v)
+    ref = now or (frames and _t(max(frames, key=_t))) or None
+    if result and result.get("verify"):
+        v = result["verify"]
+        if not any(x.get("time") == v.get("time") for x in log["verify"]):
+            log["verify"].append(v)
+    if result and result.get("ok") and result.get("series"):
+        if not any(x.get("t") == result.get("time") for x in log["preds"]):
+            by_min = {s["min"]: s["dbz"] for s in result["series"]}
+            log["preds"].append({"t": result["time"], "wet_at": result.get("wet_at"),
+                                 "acc1h": result.get("acc1h"), "acc3h": result.get("acc3h"),
+                                 "dbz": {str(m): by_min.get(m) for m in SCORE_LEADS}, "scored": []})
+    # 評分到期預測：找 valid time 前後 6 分鐘內的雷達幀當實況
+    for pred in log["preds"]:
+        base = datetime.fromisoformat(pred["t"])
+        for m in SCORE_LEADS:
+            if m in pred["scored"] or str(m) in pred["scored"]:
+                continue
+            valid = base + timedelta(minutes=m)
+            frame = nearest(frames, valid, tol_min=6) if frames else None
+            if frame is not None and _t(frame) > base:
+                actual_wet = point_dbz(frame, home) >= WET_DBZ
+                pred_dbz = (pred.get("dbz") or {}).get(str(m))
+                if pred_dbz is None:
+                    continue
+                pred_wet = pred_dbz >= WET_DBZ
+                key = "hit" if pred_wet and actual_wet else "miss" if actual_wet else "fa" if pred_wet else "cn"
+                log["point"][str(m)][key] += 1
+                pred["scored"].append(m)
+            elif ref and ref > valid + timedelta(minutes=60):
+                log["point"][str(m)]["expired"] += 1     # 排程中斷太久，實況幀已不在保留範圍
+                pred["scored"].append(m)
+    if ref:
+        log["verify"] = [v for v in log["verify"]
+                         if ref - datetime.fromisoformat(v["time"]) <= SCORE_KEEP]
+        log["preds"] = [x for x in log["preds"]
+                        if ref - datetime.fromisoformat(x["t"]) <= PRED_KEEP]
+        if not log["since"]:
+            log["since"] = ref.isoformat(timespec="seconds")
+    return log
+
+
+def summarize_score(log):
+    """累積分數摘要：CSI 用計數加總；點評分給命中率（POD）與誤報率（FAR）。"""
+    if not log:
+        return None
+    out = {"since": log.get("since"), "verify_n": len(log.get("verify") or []), "point": {}}
+    for thr in (WET_DBZ, 30):
+        for name, field in ((f"csi{thr}", f"counts{thr}"), (f"persist{thr}", f"pcounts{thr}")):
+            tot = {"hit": 0, "miss": 0, "fa": 0}
+            for v in log.get("verify") or []:
+                c = v.get(field) or {}
+                for k in tot:
+                    tot[k] += c.get(k, 0)
+            denom = tot["hit"] + tot["miss"] + tot["fa"]
+            out[name] = round(tot["hit"] / denom, 3) if denom else None
+            out[name + "_counts"] = tot
+    for m in SCORE_LEADS:
+        c = (log.get("point") or {}).get(str(m)) or {"hit": 0, "miss": 0, "fa": 0, "cn": 0, "expired": 0}
+        out["point"][str(m)] = {**c,
+                                "pod": round(c["hit"] / (c["hit"] + c["miss"]), 3) if c["hit"] + c["miss"] else None,
+                                "far": round(c["fa"] / (c["hit"] + c["fa"]), 3) if c["hit"] + c["fa"] else None}
+    return out
+
+
+def load_score(path, site_url=None, opener=urllib.request.urlopen):
+    """先讀快取檔；沒有就從已部署網站撿回 nowcast-score.json（與 accuracy.load 同做法）。
+    網站讀取出錯（非 404）時丟例外，避免用空紀錄蓋掉舊的。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        pass
+    if not site_url:
+        return None
+    try:
+        with opener(site_url.rstrip("/") + "/data/nowcast-score.json", timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+
+
+
+def run(g, dlat, dlon, state_path, out_path, home, now=None, score_path=None, site_url=None):
     """主流程：更新歷史幀、估移動、外推、自我檢驗，寫出 out_path。回傳結果或 None。"""
     cur = window(g, dlat, dlon)
     frames = {w["time"]: w for w in load_frames(state_path)}
@@ -269,6 +383,18 @@ def run(g, dlat, dlon, state_path, out_path, home, now=None):
     if check:
         result["verify"] = check
     result["frames"] = len(kept)
+    if score_path:
+        try:
+            log = update_score(load_score(score_path, site_url), result, kept, home, now)
+            with open(score_path, "w", encoding="utf-8") as f:
+                json.dump(log, f, ensure_ascii=False, separators=(",", ":"))
+            result["score"] = summarize_score(log)
+            if out_path:      # 發布一份到網站：快取被清掉時下一輪能撿回，也方便直接看
+                with open(os.path.join(os.path.dirname(out_path) or ".", "nowcast-score.json"),
+                          "w", encoding="utf-8") as f:
+                    json.dump(log, f, ensure_ascii=False, separators=(",", ":"))
+        except Exception as e:   # 分數紀錄失敗不能擋外推與部署
+            print("外推分數紀錄失敗", type(e).__name__)
     # P2-1：外推結果一併附上文字卡（build_card）；沒有外推結果時 card 為 None，
     # 前端讀到就自動隱藏卡片，不顯示「無資料」佔位。
     result["card"] = build_card(result, fetched=now.isoformat(timespec="seconds") if now else None)

@@ -9,6 +9,10 @@ DBZ_CONFIRM = 15        # 預報雨量達標時，雷達至少要有這個回波
 DRY_RESET = timedelta(hours=2)      # 準確度統計用：判定「新的一場雨／漏報」
 NEW_GAP = timedelta(minutes=30)     # 通知用：雨停超過這麼久再下，就當新的一場再通知
 ESC_STEP = 5                        # 同一場雨回波比上次通知再強這麼多 dBZ，才再通知一次（雨勢變強）
+REMIND_AFTER = timedelta(hours=3)   # 同一場雨壓制上限：距上次通知滿這麼久還達標，就重新提醒一次
+                                    # （2026-12-11 06:27 漏報教訓：00:11 通知後條件斷斷續續達標，
+                                    #  last_wet 一直被刷新，同一場雨判定永遠不重置，06:27 的雨被壓掉，
+                                    #  直到 07:11 回波 46.5 dBZ 變強才再通知）
 DAILY_CAP = 6
 PUSH_URL = "https://api.line.me/v2/bot/message/push"
 NTFY_URL = "https://ntfy.sh/"
@@ -16,41 +20,67 @@ NTFY_URL = "https://ntfy.sh/"
 
 def decide(state, now, dbz, mm):
     """回傳 (是否要推播, 新狀態)。dbz / mm 為 None 表示抓不到。now 需含 +08:00。
-    推播成功後呼叫 sent()；失敗就存回傳的狀態，下一輪會再試。"""
+    推播成功後呼叫 sent()；失敗就存回傳的狀態，下一輪會再試。
+    狀態裡的 decision 記錄這次判斷的理由（供日誌查漏報，不必等下次再猜）。"""
     s = {"last_wet": None, "handled": False, "day": None, "count": 0, "level": None, "escalate": False,
-         **(state or {})}
+         "last_notify": None, **(state or {})}
     today = now.date().isoformat()
     if s["day"] != today:
         s["day"], s["count"] = today, 0
     radar_wet = dbz is not None and dbz >= DBZ_MIN
     qpf_wet = mm is not None and mm >= MM_MIN and (dbz is None or dbz >= DBZ_CONFIRM)
     wet = radar_wet or qpf_wet
+    dec = {"t": now.isoformat(timespec="seconds"), "dbz": dbz, "mm": mm, "wet": wet,
+           "radar_wet": radar_wet, "qpf_wet": qpf_wet, "reason": None}
+    s["decision"] = dec
     if not wet:
+        dec["reason"] = "資料缺失，無法判斷" if dbz is None and mm is None else "未達門檻"
         return False, s
-    if not s["last_wet"] or now - datetime.fromisoformat(s["last_wet"]) >= NEW_GAP:
+    gap = None if not s["last_wet"] else now - datetime.fromisoformat(s["last_wet"])
+    dec["gap_min"] = None if gap is None else round(gap.total_seconds() / 60)
+    if gap is None or gap >= NEW_GAP:
         s["handled"], s["level"], s["escalate"] = False, None, False   # 新的一場雨
         s["retry_key"] = str(uuid.uuid4())
+        dec["reason"] = "新的一場雨"
+    elif s["handled"]:
+        # 同一場雨的壓制要有上限：距上次通知滿 REMIND_AFTER 還達標，重新提醒。
+        # 舊狀態沒有 last_notify 時，以這次達標時間起算（最多再壓 REMIND_AFTER）。
+        last_notify = s.get("last_notify")
+        if not last_notify:
+            s["last_notify"] = now.isoformat(timespec="seconds")
+        elif now - datetime.fromisoformat(last_notify) >= REMIND_AFTER:
+            s["handled"], s["level"], s["escalate"] = False, None, False
+            s["retry_key"] = str(uuid.uuid4())
+            dec["reason"] = f"同一場雨已壓制滿 {REMIND_AFTER.total_seconds() / 3600:g} 小時，重新提醒"
     s["last_wet"] = now.isoformat(timespec="seconds")
     if s["handled"]:
         # 同一場雨變強：回波比上次通知時再高 ESC_STEP dBZ 才再通知（雷達沒資料就不判斷）
         if dbz is None or s["level"] is None or dbz < s["level"] + ESC_STEP or s["count"] >= DAILY_CAP:
+            dec["reason"] = ("今日已達通知上限" if s["count"] >= DAILY_CAP else
+                             "同一場雨已通知，回波未再強 " f"{ESC_STEP} dBZ")
             return False, s
         if not s["escalate"] or s.get("esc_dbz") != dbz:
             s["retry_key"] = str(uuid.uuid4())
         s["escalate"], s["esc_dbz"] = True, dbz
+        dec["reason"] = "同一場雨雨勢變強"
         return True, s
     if s["count"] >= DAILY_CAP:
         s["handled"] = True             # 超過上限：這場雨放棄，跨日後不補發
+        dec["reason"] = "今日已達通知上限"
         return False, s
     s["esc_dbz"] = dbz
+    if dec["reason"] is None:
+        dec["reason"] = "達標通知（同一場雨上次推播未成功，重試）"
     return True, s
 
 
-def sent(state):
+def sent(state, now=None):
     lvl = state.get("esc_dbz")
     if lvl is None:
         lvl = state.get("level")
-    return {**state, "handled": True, "count": state["count"] + 1, "level": lvl, "escalate": False}
+    when = now.isoformat(timespec="seconds") if now else (state.get("decision") or {}).get("t")
+    return {**state, "handled": True, "count": state["count"] + 1, "level": lvl,
+            "escalate": False, "last_notify": when}
 
 
 def message(now, dbz, mm, escalate=False):

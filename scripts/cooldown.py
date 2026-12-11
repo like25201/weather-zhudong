@@ -3,7 +3,7 @@
 今天的各區高低溫取自早報存下的狀態（morning 狀態目錄的 state.json），明天的取自氣象署縣市預報。
 用法: cooldown.py need|build <輸出目錄> <狀態目錄> <早報狀態目錄>   或   cooldown.py push <狀態目錄>
 環境變數 MORNING_MODE 與早報共用：auto（排程，達標才做）/ preview（只產圖，不達標也做）/ send（立刻產圖並傳送）"""
-import os, shutil, sys, uuid
+import json, os, shutil, sys, uuid
 from datetime import datetime, timedelta, time as clock
 
 import fetch
@@ -154,26 +154,41 @@ def build(outdir, statedir, morningdir, now, mode, key, get_records=None, draw=r
     os.makedirs(statedir, exist_ok=True)
     print("轉涼提示判斷", [(r["name"], r["th"], r["mh"], r["drop"], r["pop"]) for r in res["rows"]],
           f"最大降溫={res['max_drop']} 達標={res['triggered']}（門檻 {DROP_MIN}°）")
+    # 決策留檔：各區今天/明天/降溫數字存進狀態，publish 時寫成 cool.json。
+    # 以前只印在 Actions 日誌，事後（例如查 12/10 晚上有沒有觸發）無從查起。
+    decision = {"rows": res["rows"], "max_drop": res["max_drop"], "drop_min": DROP_MIN,
+                "rain": res["rain"], "checked": now.isoformat(timespec="seconds")}
     if mode == "auto" and not res["triggered"]:
-        morning.dump(state_path, {"date": today, "decided": True, "triggered": False})
+        morning.dump(state_path, {"date": today, "decided": True, "triggered": False, **decision})
         return False
     name = f"cool-{now:%Y%m%d}-{now:%H%M}.jpg"
     hist = os.path.join(statedir, "hist")
     os.makedirs(hist, exist_ok=True)
     draw(os.path.join(hist, name), res, f"降雨機率為全天最高・各區為縣市平均・資料：中央氣象署・產圖 {now:%m/%d %H:%M}", now)
-    morning.dump(state_path, {"date": today, "decided": mode == "auto", "triggered": res["triggered"], "name": name, "sent": False})
+    morning.dump(state_path, {"date": today, "decided": mode == "auto", "triggered": res["triggered"],
+                              "name": name, "sent": False, **decision})
     return True
 
 
 def publish(outdir, statedir):
-    """每次部署都把保留的圖放進網站（網站資料夾每次都是新的）。"""
+    """每次部署都把保留的圖放進網站（網站資料夾每次都是新的），並發布決策紀錄 cool.json。"""
+    os.makedirs(outdir, exist_ok=True)
+    state = morning.load(os.path.join(statedir, "state.json"))
+    if state and state.get("date"):
+        try:
+            with open(os.path.join(outdir, "cool.json"), "w", encoding="utf-8") as f:
+                json.dump({k: state.get(k) for k in
+                           ("date", "decided", "triggered", "sent", "name", "rows",
+                            "max_drop", "drop_min", "rain", "checked")},
+                          f, ensure_ascii=False, separators=(",", ":"))
+        except OSError as e:
+            print("轉涼決策紀錄寫檔失敗", type(e).__name__)
     hist = os.path.join(statedir, "hist")
     if not os.path.isdir(hist):
         return
     files = sorted(os.listdir(hist))
     for old in files[:-KEEP]:
         os.remove(os.path.join(hist, old))
-    os.makedirs(outdir, exist_ok=True)
     for f in files[-KEEP:]:
         shutil.copyfile(os.path.join(hist, f), os.path.join(outdir, f))
 
