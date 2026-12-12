@@ -147,7 +147,13 @@ def build(outdir, statedir, morningdir, now, mode, key, get_records=None, draw=r
     records = (get_records or (lambda: fetch.get("F-D0047-089", key)))()
     data = morning.counties(records)
     summaries = {c: morning.county_summary(data[c], tomorrow) for _, cs in morning.REGIONS for c in cs if c in data}
-    res = analyze(mstate["regs"], morning.regions(summaries))
+    new_regs = morning.regions(summaries)
+    # 區名對不上（例如早報在改區名前產的）會讓該區降溫靜默漏判：不改判斷邏輯，只留警告紀錄。
+    old_names = {r["name"] for r in mstate["regs"]}
+    missing = [r["name"] for r in new_regs if r["name"] not in old_names]
+    if missing:
+        print("轉涼提示警告：今天早報沒有這些區名，該區無法比較降溫：", "、".join(missing))
+    res = analyze(mstate["regs"], new_regs)
     if any(r["mh"] is None for r in res["rows"]):
         print("轉涼提示：明天預報不完整，下一輪再試")
         return False

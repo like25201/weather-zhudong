@@ -419,7 +419,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
         if i == 0:
             # 50%/100% 標在第一區左側（共用刻度）；0% 就是底線本身，不另標（會撞到長條）。
             for frac, tag in ((0.5, "50%"), (1.0, "100%")):
-                d.text((3, base - int(100 * frac * 0.85) - 4), tag, font=font(15), fill=GRAY, anchor="lb")
+                d.text((x + 86, base - int(100 * frac * 0.85) - 4), tag, font=font(15), fill=GRAY, anchor="lb")   # 放在第一區與第二區之間的空隙，不與柱上數字相碰
         pops = [p for p in r["pops"] if p is not None]
         peak = max(pops) if pops else None
         for j, (p, tag) in enumerate(zip(r["pops"], "早中晚")):

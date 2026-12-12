@@ -57,7 +57,7 @@ class FlexTest(unittest.TestCase):
         self.assertIn("2026-12-11", msg["altText"])
         self.assertEqual(msg["contents"]["hero"]["url"], "https://example.invalid/m.jpg")
         body_text = json.dumps(msg, ensure_ascii=False)
-        for name in ("北～苗", "中～雲", "嘉～屏", "基、宜", "花、東"):
+        for name in ("北、桃", "竹、苗", "中～屏", "基、宜", "花、東"):
             self.assertIn(name, body_text)
         self.assertIn(rm.SITE_URL, body_text)
         self.assertIn("開啟天氣看板", body_text)

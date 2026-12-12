@@ -163,9 +163,9 @@ def create_rich_menu(token, menu, image_path=None, set_default=False, opener=url
 
 
 SAMPLE_REGIONS = [
-    {"name": "北～苗", "lo": 18, "hi": 22, "pops": [30, 40, 20], "phrase": "涼爽舒適"},
-    {"name": "中～雲", "lo": 20, "hi": 26, "pops": [10, 10, 0], "phrase": "舒適溫暖"},
-    {"name": "嘉～屏", "lo": 22, "hi": 28, "pops": [0, 0, 10], "phrase": "溫暖舒適"},
+    {"name": "北、桃", "lo": 18, "hi": 22, "pops": [30, 40, 20], "phrase": "涼爽舒適"},
+    {"name": "竹、苗", "lo": 19, "hi": 24, "pops": [20, 20, 10], "phrase": "舒適溫暖"},
+    {"name": "中～屏", "lo": 21, "hi": 28, "pops": [0, 0, 10], "phrase": "溫暖舒適"},
     {"name": "基、宜", "lo": 18, "hi": 20, "pops": [90, 90, 90], "phrase": "有雨濕涼"},
     {"name": "花、東", "lo": 22, "hi": 24, "pops": [20, 30, 20], "phrase": "涼爽舒適"},
 ]
