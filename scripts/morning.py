@@ -210,11 +210,12 @@ def rain_level(mm):
 
 
 def rain_levels_legend(d, x, y):
-    """右上雨勢圖的五級圖例：每級一個色塊＋名稱＋mm 範圍，畫在 clean_rain() 蓋白的右側空白處。"""
-    for i, (name, _lo, _hi, color, rng) in enumerate(RAIN_LEVELS):
-        yy = y + i * 34
-        d.rectangle([x, yy, x + 24, yy + 24], fill=color, outline="#FFFFFF", width=2)
-        d.text((x + 32, yy + 12), f"{name} {rng}", font=font(21), fill=INK2, anchor="lm")
+    """右上雨勢圖的五級圖例：色塊＋mm 數字（窄版，不壓到台灣；等級名稱與範圍對照見摘要行）。"""
+    d.text((x, y + 8), "mm", font=font(18), fill=INK2, anchor="lm")
+    for i, (_name, _lo, _hi, color, rng) in enumerate(RAIN_LEVELS):
+        yy = y + 22 + i * 30
+        d.rectangle([x, yy, x + 20, yy + 20], fill=color, outline="#FFFFFF", width=2)
+        d.text((x + 26, yy + 10), rng.replace("mm", ""), font=font(18), fill=INK2, anchor="lm")
 
 
 def _nearest_scale_index(rgb):
@@ -425,7 +426,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
             bx = x - 54 + j * 54
             h = 0 if p is None else int(p * 0.85)
             # P1-4：最高的那格用深藍＋「最高」小標；其餘維持原色。
-            is_peak = p is not None and peak is not None and p == peak
+            is_peak = p is not None and peak is not None and p == peak and len(set(pops)) > 1   # 三格一樣就不標「最高」
             if h:
                 d.rectangle([bx - 22, base - h, bx + 22, base], fill="#1747A6" if is_peak else BAR)
             # P1-4：數字 22pt 灰色 → 26pt 深色。
