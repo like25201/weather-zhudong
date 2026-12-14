@@ -150,28 +150,37 @@ def early_warning(days, today=None):
 
     事件：未來 1-3 天低溫 <=15°、單日高溫降 >=4°、降雨機率 >=60%
     且較今日上升 >=30 個百分點。回傳含事件日期的 dict 供去重。
+
+    措辭分級（修正包3，2026-12-15 實測教訓）：提醒只提實際觸發的
+    原因——只有低溫就只提保暖，降雨機率達門檻才提降雨/帶傘，
+    降溫提降幅。舊版固定寫「留意保暖與降雨」，12/16 降雨機率
+    僅 0%/20% 也提降雨，屬過度警示、傷信任。
     """
     if len(days) < 2:
         return None
     base_pop = days[0].get("pop") or 0
     hits = []
     for prev, cur in zip(days, days[1:4]):
-        tags = []
+        tags, advice = [], []
         if cur.get("lo") is not None and cur["lo"] <= 15:
             tags.append(f"低溫約 {round(cur['lo'])}°")
+            advice.append("注意保暖")
         if prev.get("hi") is not None and cur.get("hi") is not None and prev["hi"] - cur["hi"] >= 4:
             tags.append(f"高溫降約 {round(prev['hi'] - cur['hi'])}°")
+            if "注意保暖" not in advice:
+                advice.append("留意降溫、適時添衣")
         if cur.get("pop") is not None and cur["pop"] >= 60 and cur["pop"] - base_pop >= 30:
             tags.append(f"降雨機率升至 {round(cur['pop'])}%")
+            advice.append("出門記得帶傘")
         if tags:
-            hits.append((cur["date"], tags))
+            hits.append((cur["date"], tags, advice))
     if not hits:
         return None
-    date, tags = hits[0]
+    date, tags, advice = hits[0]
     label = f"{int(date[5:7])}/{int(date[8:10])}"
     return {"date": date,
             "text": f"天氣提前預警：{label} 竹東一帶將有明顯變化（{'、'.join(tags)}），"
-                    f"請留意保暖與降雨。資料：中央氣象署一週預報。"}
+                    f"請{'，'.join(advice)}。資料：中央氣象署一週預報。"}
 
 
 def _font(size, weight="Regular"):
@@ -238,45 +247,57 @@ def render_distribution(path, periods, stamp):
 
 
 def render_outlook(path, region_days, stamp, reasons=None):
-    """週展望圖（原創版式）：五區 × 未來四日溫度與降雨機率表。
+    """週展望圖（原創版式）：各列 × 未來七日溫度與降雨機率表。
 
-    region_days: [(區名, [ {date, lo, hi, pop}, ... ]), ...]
+    region_days: [(列名, [ {date, lo, hi, pop}, ...至多七日 ]), ...]
+    資料不足的日子 lo/hi/pop 為 None，明標「無資料」，不編造
+    （五區縣市預報只涵蓋約四日，竹東鄉鎮一週預報涵蓋七日）。
+    手機可讀：七欄時縮字級、日期只標月/日＋星期一字。
     失敗回 False，不擋部署。
     """
     try:
         from PIL import Image, ImageDraw
         if not region_days or not region_days[0][1]:
             return False
-        cols = min(4, len(region_days[0][1]))
+        cols = min(7, max(len(days) for _, days in region_days))
         W, H = 1080, 300 + len(region_days) * 108
         img = Image.new("RGB", (W, H), BG)
         d = ImageDraw.Draw(img)
         d.rectangle([0, 0, W, 96], fill=TEAL)
-        d.text((32, 48), "未來四日展望", font=_font(40, "Bold"), fill="#FFFFFF", anchor="lm")
+        d.text((32, 48), "未來七日展望", font=_font(40, "Bold"), fill="#FFFFFF", anchor="lm")
         d.text((W - 32, 48), stamp, font=_font(26), fill="#FFFFFF", anchor="rm")
         if reasons:
             d.text((32, 128), "變化重點：" + "；".join(reasons[:3]), font=_font(27, "Bold"), fill=RED, anchor="lm")
-        x0, bw = 190, (W - 190 - 32) // cols
-        dates = [d_["date"] for d_ in region_days[0][1][:cols]]
-        for j, date in enumerate(dates):
-            dt = datetime.fromisoformat(date)
+        x0 = 150
+        bw = (W - x0 - 24) // cols
+        # 日期列以最長的一列為準（竹東七日），短列缺的日子照樣有欄位標無資料
+        dates = max((days for _, days in region_days), key=len)[:cols]
+        for j, day in enumerate(dates):
+            dt = datetime.fromisoformat(day["date"])
             d.text((x0 + j * bw + bw // 2, 186), f"{dt:%m/%d}（{'一二三四五六日'[dt.weekday()]}）",
-                   font=_font(27, "Bold"), fill=INK, anchor="mm")
+                   font=_font(23 if cols > 4 else 27, "Bold"), fill=INK, anchor="mm")
         y = 220
         for name, days in region_days:
-            d.text((32, y + 44), name, font=_font(32, "Bold"), fill=INK, anchor="lm")
-            for j, day in enumerate(days[:cols]):
+            d.text((24, y + 44), name, font=_font(28, "Bold"), fill=INK, anchor="lm")
+            by_date = {day["date"]: day for day in days}
+            for j, ref in enumerate(dates):
+                day = by_date.get(ref["date"])
                 x = x0 + j * bw
+                if day is None or (day.get("lo") is None and day.get("hi") is None):
+                    d.rounded_rectangle([x + 4, y, x + bw - 4, y + 92], radius=14,
+                                        fill="#EEF1F6", outline=LINE, width=2)
+                    d.text((x + bw // 2, y + 46), "無資料", font=_font(21), fill=SUB, anchor="mm")
+                    continue
                 pop = day.get("pop")
                 fill = "#D6EAF8" if (pop or 0) >= 60 else "#EAF2F8" if (pop or 0) >= 40 else CARD
-                d.rounded_rectangle([x + 5, y, x + bw - 5, y + 92], radius=16, fill=fill, outline=LINE, width=2)
-                temp = "–" if day.get("lo") is None else f"{round(day['lo'])}-{round(day['hi'])}°"
-                d.text((x + bw // 2, y + 32), temp, font=_font(31, "Bold"), fill=INK, anchor="mm")
+                d.rounded_rectangle([x + 4, y, x + bw - 4, y + 92], radius=14, fill=fill, outline=LINE, width=2)
+                temp = "–" if day.get("lo") is None or day.get("hi") is None else f"{round(day['lo'])}-{round(day['hi'])}°"
+                d.text((x + bw // 2, y + 32), temp, font=_font(26 if cols > 4 else 31, "Bold"), fill=INK, anchor="mm")
                 d.text((x + bw // 2, y + 68), "雨 –" if pop is None else f"雨 {round(pop)}%",
-                       font=_font(23), fill=SUB, anchor="mm")
+                       font=_font(21 if cols > 4 else 23), fill=SUB, anchor="mm")
             y += 108
-        d.text((W // 2, H - 28), "資料來源：中央氣象署一週預報，僅供參考，以中央氣象署官網為準",
-               font=_font(22), fill=SUB, anchor="mm")
+        d.text((W // 2, H - 28), "竹東為鄉鎮一週預報、各區為縣市平均；無資料為預報未涵蓋。來源：中央氣象署，僅供參考",
+               font=_font(20), fill=SUB, anchor="mm")
         img.save(path, "JPEG", quality=88, optimize=True)
         return True
     except Exception:

@@ -373,6 +373,15 @@ def fit_headline(d, text, max_width=1040):
     return 21, wrap(d, text, font(21, "Bold"), max_width, 99)
 
 
+def peak_label(h, base):
+    """「最高」標籤位置（修正包3）：機率接近 100% 時長條頂端逼近上方
+    天氣圖示，標籤再放長條上方會壓到雨線圖示；改放進長條內側頂端、
+    白字。回 (y, 顏色)。"""
+    if h >= 72:                      # 約 85% 以上：長條內側
+        return base - h + 18, "#FFFFFF"
+    return base - h - 46, RED
+
+
 def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
@@ -442,7 +451,8 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
             # P1-4：數字 22pt 灰色 → 26pt 深色。
             d.text((bx, base - h - 16), "–" if p is None else f"{p}", font=font(26), fill=INK2, anchor="mm")
             if is_peak and h:
-                d.text((bx, base - h - 46), "最高", font=font(20, "Bold"), fill=RED, anchor="mm")
+                ly, lfill = peak_label(h, base)
+                d.text((bx, ly), "最高", font=font(20, "Bold"), fill=lfill, anchor="mm")
             d.ellipse([bx - 20, base + 10, bx + 20, base + 50], fill=RED)
             d.text((bx, base + 29), tag, font=font(25, "Bold"), fill="#FFFFFF", anchor="mm")
         d.line([x - 82, base + 2, x + 82, base + 2], fill="#A9AFB3", width=3)
@@ -515,21 +525,20 @@ def distribution_periods(data, day):
 
 
 def outlook_region_days(data, now):
-    """五區未來展望（縣市預報涵蓋範圍內，至多四日）。"""
+    """五區未來七日展望。縣市預報只涵蓋約四日，涵蓋外的日子
+    lo/hi/pop 全 None 明標無資料，不跳過、不編造（修正包3）。"""
     out = []
     for name, counties_ in REGIONS:
         days = []
-        for i in range(4):
+        for i in range(7):
             day = (now + timedelta(days=i)).date().isoformat()
             sums = [county_summary(data[c], day) for c in counties_ if c in data]
             lo = mean(g[0] for g in sums); hi = mean(g[1] for g in sums)
             pops = [p for g in sums for p in g[2] if p is not None]
-            if lo is None and hi is None:
-                continue
-            days.append({"date": day, "lo": lo, "hi": hi, "pop": max(pops) if pops else None})
+            days.append({"date": day, "lo": lo, "hi": hi,
+                         "pop": max(pops) if pops else None})
         out.append((name, days))
     return out
-
 
 def counties(records):
     out = {}
@@ -650,7 +659,13 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     has_dist = insights.render_distribution(os.path.join(statedir, "distribution.jpg"),
                                             distribution_periods(data, now.date().isoformat()), stamp)
     region_days = outlook_region_days(data, now)
-    home_days = dict(region_days).get("竹、苗", [])
+    # 竹東鄉鎮一週預報涵蓋七日（forecast.json insights.days），放展望圖第一列，
+    # 五區縣市資料涵蓋外的日子明標無資料——12/19-20 這類事件才看得到。
+    fc_days = (((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("insights") or {})
+               .get("data") or {}).get("days") or []
+    if fc_days:
+        region_days = [("竹東", fc_days[:7])] + region_days
+    home_days = dict(region_days).get("竹東") or dict(region_days).get("竹、苗", [])
     triggered, reasons = insights.outlook_trigger(home_days)
     has_outlook = insights.render_outlook(os.path.join(statedir, "outlook.jpg"), region_days, stamp,
                                           reasons if triggered else None)
