@@ -71,6 +71,7 @@ async function load() {
   if (seq !== loadSeq) return;
   const sections = [["觀測站", state.obs?.weather], ["雨量站", state.obs?.rain], ["逐時預報", state.fc?.hourly], ["一週預報", state.fc?.weekly], ["回波格點", state.rain?.radar], ["1 小時預報", state.rain?.qpf], ["回放圖", state.rain?.frames], ...(loc ? [["全台回波格點", state.tw?.radar], ["全台1小時預報", state.tw?.qpf]] : []), ["颱風", state.ty?.typhoon], ["降雨預報圖", state.ty?.maps]];
   for (const [n,s] of sections) if (s && !s.ok) problems.push(`${n}抓取失敗：${s.error}（${stamp(s.fetched)}）`);
+  for (const [n,s] of sections) if (s && s.ok && s.stale) problems.push(`${n}本輪抓取失敗，顯示舊資料（${stamp(s.fetched)}）`);
   const last = state.rain?.frames?.ok ? state.rain.frames.data.frames.at(-1) : null;
   if (last && ageMin(last.time) > 40) problems.push(`雷達回放圖停在 ${stamp(last.time)}，氣象署來源可能停更。`);
   for (const [n, sec] of [["氣象站", state.obs?.weather], ["雨量站", state.obs?.rain]]) {

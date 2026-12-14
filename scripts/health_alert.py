@@ -38,18 +38,30 @@ def main(argv, env=os.environ):
         state = {}
     now = datetime.now(fetch.TPE)
     alert, state = decide(state, now, mode == "ok")
+    if mode != "ok":
+        state["fail_count"] = state.get("fail_count", 0) + 1
+    else:
+        state["fail_count"] = 0
+    if alert:
+        text = (f"天氣站告警：{now:%m/%d %H:%M} 資料抓取失敗（連續第 {state['fail_count']} 輪），"
+                f"本輪以舊資料降級或保留上一版。若連續失敗，站台資料會逐漸過舊。")
+        sent = False
+        try:
+            sent = bool(notify.send(env, text, str(uuid.uuid4())))
+        except Exception as e:
+            print("告警送出例外：", type(e).__name__)
+        print("告警送出結果：", "成功" if sent else "失敗（不記節流，下一輪重試）")
+        if not sent:
+            # 修正包：舊版先寫 alerted_at 再送、送失敗也吞掉，2 小時內不再告警，
+            # 2026-12-15 凌晨三輪失敗可能因此一封告警都沒收到。改送成功才節流。
+            state["alerted_at"] = None
+    elif mode != "ok":
+        print(f"抓取失敗但在節流期內，不重複告警（連續第 {state['fail_count']} 輪）")
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(state, f, ensure_ascii=False)
     except OSError:
         pass
-    if alert:
-        text = (f"天氣站告警：{now:%m/%d %H:%M} 資料抓取失敗，本輪保留上一版資料。"
-                f"若連續失敗，站台資料會逐漸過舊。")
-        try:
-            notify.send(env, text, str(uuid.uuid4()))
-        except Exception:
-            pass
     return 0
 
 

@@ -100,14 +100,23 @@ jobs:
           restore-keys: alert-state-
         continue-on-error: true
         timeout-minutes: 2
+      - uses: actions/cache/restore@v6
+        with:
+          path: prev-data
+          key: prev-data-${{ github.run_id }}
+          restore-keys: prev-data-
+        continue-on-error: true
+        timeout-minutes: 2
       - id: fetch
-        run: python scripts/fetch.py site/data
-        timeout-minutes: 8           # 氣象署慢速實測多次逾時 4 分鐘（2026-12-12~14），放寬；卡住仍不能擋後面通知
+        # 修正包：平行抓取＋單源降級沿用 prev-data 舊資料（標 stale）；
+        # 2026-12-15 凌晨串行抓取逾時 8 分鐘三輪失敗，故不再單純放寬逾時。
+        run: python scripts/fetch.py site/data prev-data
+        timeout-minutes: 6
         continue-on-error: true
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
-      - name: 抓取失敗主動告警（2 小時節流，失敗不擋部署流程）
-        if: steps.fetch.outcome != 'success'
+      - name: 抓取失敗/降級主動告警（2 小時節流，送成功才節流，失敗不擋部署流程）
+        if: steps.fetch.outcome != 'success' || steps.fetch.outputs.degraded == 'true'
         run: python scripts/health_alert.py alert-state.json fail
         continue-on-error: true
         timeout-minutes: 2
@@ -117,7 +126,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           SITE_URL: https://like25201.github.io/weather-zhudong/
       - name: 抓取恢復記錄（重置告警節流）
-        if: steps.fetch.outcome == 'success'
+        if: steps.fetch.outcome == 'success' && steps.fetch.outputs.degraded != 'true'
         run: python scripts/health_alert.py alert-state.json ok
         continue-on-error: true
         timeout-minutes: 1
@@ -126,6 +135,20 @@ jobs:
         with:
           path: alert-state.json
           key: alert-state-${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 2
+      - name: 保存本輪資料供下輪降級沿用
+        if: always() && hashFiles('site/data/obs.json') != ''
+        run: |
+          mkdir -p prev-data
+          cp site/data/obs.json site/data/forecast.json site/data/typhoon.json prev-data/ 2>/dev/null || true
+          cp -r site/data/qpf prev-data/ 2>/dev/null || true
+        continue-on-error: true
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('prev-data/obs.json') != ''
+        with:
+          path: prev-data
+          key: prev-data-${{ github.run_id }}-${{ github.run_attempt }}
         continue-on-error: true
         timeout-minutes: 2
       - name: 雷達其餘處理（準確度、回放圖、外推；通知已在前面送出）
@@ -248,7 +271,9 @@ jobs:
         timeout-minutes: 1
         env:
           MORNING_MODE: skip
-      - name: 觀測與預報抓取失敗時不部署（保留上一版）
+      # 修正包：fetch.py 只在核心資料全滅且無舊資料可沿用時回非零；
+      # 部分失敗/降級沿用舊資料照常部署（前端標 stale 過舊警示）。
+      - name: 核心資料全滅時不部署（保留上一版）
         if: steps.fetch.outcome != 'success'
         run: exit 1
       - name: 靜態檔加版本參數（避免瀏覽器快取舊版）

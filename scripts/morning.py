@@ -363,10 +363,23 @@ def wrap(d, text, f, width, max_lines):
     return [l for l in lines if l]
 
 
+def fit_headline(d, text, max_width=1040):
+    """結論行版面（修正包）：先自動縮字（25→17pt），還塞不下就折兩行。
+    回傳 (字級, [行...])，保證每行寬度 <= max_width，長句不切字。
+    2026-12-15 實測：一句話結論＋雨勢摘要併一行 25pt 左右被切。"""
+    for size in range(25, 16, -1):
+        if d.textlength(text, font=font(size, "Bold")) <= max_width:
+            return size, [text]
+    return 21, wrap(d, text, font(21, "Bold"), max_width, 99)
+
+
 def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
-    img = Image.new("RGB", (1080, 1360 + UP), PANEL)
+    line = headline or rain_summary
+    head_size, head_lines = fit_headline(ImageDraw.Draw(Image.new("RGB", (1080, 10))), line) if line else (25, [])
+    shift = 30 * max(0, len(head_lines) - 1)   # 折兩行就把下方五區整體下移，不壓區名
+    img = Image.new("RGB", (1080, 1360 + UP + shift), PANEL)
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, 1080, 84], fill=HEAD)
     d.text((540, 42), f"{now:%Y-%m-%d}({'一二三四五六日'[now.weekday()]}) 天氣早報", font=font(42, "Bold"), fill="#FFFFFF", anchor="mm")
@@ -392,9 +405,9 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
     # P1-2：雨勢摘要（今日最大雨量約 XXmm（地區）），全寬置中畫在雙圖下方、五區名稱上方；
     # 26pt 會碰到 52pt 的區名，改用 24pt、y=704+UP（區名頂緣約 722+UP，留空隙）。
     # 一句話結論與雨勢摘要共用同一行（build 已合併文字），避免壓到區名
-    line = headline or rain_summary
-    if line:
-        d.text((540, 712 + UP), line, font=font(25, "Bold"), fill="#1747A6" if headline else INK2, anchor="mm")
+    for i, hl in enumerate(head_lines):
+        d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) > 1 else 0)), hl,
+               font=font(head_size, "Bold"), fill="#1747A6" if headline else INK2, anchor="mm")
     if overview:
         d.text((16, 84 + SURF_H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
         top = 84 + SURF_H + 50
@@ -405,9 +418,9 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
     w = 1080 / 5
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
-        d.text((x, 762 + UP), r["name"], font=font(52), fill=INK2, anchor="mm")
-        icon(d, x, 866 + UP, kind(r))
-        base = 1080 + UP
+        d.text((x, 762 + UP + shift), r["name"], font=font(52), fill=INK2, anchor="mm")
+        icon(d, x, 866 + UP + shift, kind(r))
+        base = 1080 + UP + shift
         # P1-4：0–100% 刻度底線——50% 與 100% 高度畫淺色橫線；
         # 百分比數字只標在第一區左側（共用刻度），避免五區都標而互相重疊。
         for frac in (0.5, 1.0):
@@ -433,13 +446,13 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
             d.ellipse([bx - 20, base + 10, bx + 20, base + 50], fill=RED)
             d.text((bx, base + 29), tag, font=font(25, "Bold"), fill="#FFFFFF", anchor="mm")
         d.line([x - 82, base + 2, x + 82, base + 2], fill="#A9AFB3", width=3)
-        d.text((x, 1164 + UP), phrase(r), font=font(40), fill=INK2, anchor="mm")
+        d.text((x, 1164 + UP + shift), phrase(r), font=font(40), fill=INK2, anchor="mm")
         temp = "–" if r["lo"] is None else f"{r['lo']}-{r['hi']}°"
-        d.text((x, 1218 + UP), temp, font=font(42), fill=INK2, anchor="mm")
-    d.line([20, 1252 + UP, 1060, 1252 + UP], fill="#B9BEC2", width=2)
+        d.text((x, 1218 + UP + shift), temp, font=font(42), fill=INK2, anchor="mm")
+    d.line([20, 1252 + UP + shift, 1060, 1252 + UP + shift], fill="#B9BEC2", width=2)
     # P1-4：頁腳 20pt → 24pt，超過一行就折成兩行（寬 1040px、最多 3 行）。
     footer = f"降雨機率%・各區為縣市平均・資料：中央氣象署・{note}"
-    top = 1276 + UP
+    top = 1276 + UP + shift
     for line in wrap(d, footer, font(24), 1040, 3):
         d.text((540, top), line, font=font(24), fill=GRAY, anchor="mm")
         top += 30

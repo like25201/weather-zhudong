@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """抓氣象署開放資料，整理成網頁用的小型 JSON。授權碼只讀環境變數 CWA_API_KEY。"""
 import email.utils
+from concurrent.futures import ThreadPoolExecutor
 import json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
 
@@ -14,7 +15,7 @@ def now():
     return datetime.now(TPE).isoformat(timespec="seconds")
 
 
-def get(dataset, key, params=None, timeout=60, tries=3):
+def get(dataset, key, params=None, timeout=25, tries=2):  # 修正包：單源逾時縮短＋平行抓取，慢源不拖垮整輪
     q = {"Authorization": key, "format": "JSON", **(params or {})}
     url = BASE + dataset + "?" + urllib.parse.urlencode(q)
     err = "未知錯誤"
@@ -275,7 +276,7 @@ QPF_MAPS = [(m["dataset"], m["label"]) for m in QPF_MAPS_12H]
 IMAGE_TYPES = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"))
 
 
-def download(url, timeout=30, tries=3):
+def download(url, timeout=20, tries=2):
     # 氣象署慢速曾多次拖垮整輪（2026-12-12~14）：重試+退避，單次逾時放寬。
     err = "未知錯誤"
     for attempt in range(tries):
@@ -295,7 +296,7 @@ def download(url, timeout=30, tries=3):
 PUBLIC_MAX_AGE_HOURS = 12
 
 
-def download_meta(url, timeout=30, tries=3):
+def download_meta(url, timeout=20, tries=2):
     """下載並回傳 (body, last_modified)。last_modified 是 aware datetime，
     伺服器沒給或解析失敗就是 None（呼叫端當成無法驗證新舊處理）。"""
     err = "未知錯誤"
@@ -317,6 +318,13 @@ def download_meta(url, timeout=30, tries=3):
     raise RuntimeError(err)
 
 
+def _safe(fn, arg):
+    try:
+        return fn(arg)
+    except Exception as e:
+        return e
+
+
 def _public_result(result):
     """假 get 可能回 bytes（舊寫法）或 (bytes, last_modified)；統一成 (body, lastmod)。"""
     if isinstance(result, tuple):
@@ -336,15 +344,22 @@ def _qpf_public(outdir, entries, url_template, prefix, min_bytes, get, budget, c
     start, out, errs = clock(), [], []
     os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
     now = now_fn()
+    # 修正包：同組公開圖平行下載（原本逐張串行，氣象署慢時整組拖數分鐘）
+    def _fetch_one(entry):
+        url = url_template.format(h=entry["hour"]) + "?T=" + str(int(time.time()))
+        return _public_result(get(url))
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        prefetched = list(ex.map(lambda e: _safe(_fetch_one, e), entries))
     for i, entry in enumerate(entries):
         hour, label = entry["hour"], entry["label"]
         name = f"qpf/{prefix}-{i}.png"
         try:
             if clock() - start > budget:
                 raise RuntimeError("超過時間上限")
-            # ?T=<時間戳> 快取參數：與 probe.py 同一寫法，舊的 .jpg 不帶參數會 404。
-            url = url_template.format(h=hour) + "?T=" + str(int(time.time()))
-            body, lastmod = _public_result(get(url))
+            got = prefetched[i]
+            if isinstance(got, Exception):
+                raise got
+            body, lastmod = got
             if not body.startswith(b"\x89PNG"):
                 raise ValueError("下載到的不是 PNG")
             if len(body) < min_bytes:
@@ -386,12 +401,18 @@ def qpf_maps(key, outdir, get=download, budget=60, clock=time.monotonic):
     all_maps = [{"dataset": m["dataset"], "label": m["label"], "group": m.get("group", "12h"),
                  "source": "fileapi"}
                 for m in QPF_MAPS_12H + QPF_MAPS_6H]
+    def _meta(entry):
+        return get(FILEAPI + entry["dataset"] + "?" + q).decode("utf-8-sig", "replace")
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        metas = list(ex.map(lambda e: _safe(_meta, e), all_maps))
     for i, entry in enumerate(all_maps):
         dataset, label, group = entry["dataset"], entry["label"], entry["group"]
         try:
             if clock() - start > budget:
                 raise RuntimeError("超過時間上限")
-            meta = get(FILEAPI + dataset + "?" + q).decode("utf-8-sig", "replace")
+            if isinstance(metas[i], Exception):
+                raise metas[i]
+            meta = metas[i]
             m = re.search(r'(?:ProductURL|uri)["\']?\s*[>:]\s*["\']?(https?:[^"\'<\s]+)', meta, re.I)
             if not m:
                 raise ValueError("找不到圖檔網址")
@@ -482,37 +503,61 @@ def town_insights(weekly):
 
 
 def build(fetch):
-    """fetch(dataset, params) → records。分段處理，一段失敗不影響其他段。"""
+    """fetch(dataset, params) → records。修正包：各資料來源平行抓取，
+    單一來源逾時/失敗只讓該段降級，不拖垮整輪（2026-12-15 凌晨三輪
+    串行抓取逾時 8 分鐘的教訓）。"""
     def stations():
-        got, errs = [], []
-        for ds in ("O-A0001-001", "O-A0003-001"):
-            try:
-                got.append(fetch(ds, None))
-            except Exception as e:
-                errs.append(f"{ds} {e}")
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            results = list(ex.map(lambda ds: _safe(lambda d: fetch(d, None), ds),
+                                  ("O-A0001-001", "O-A0003-001")))
+        got = [r for r in results if not isinstance(r, Exception)]
         if not got:
-            raise RuntimeError("；".join(errs))
+            raise RuntimeError("；".join(str(r) for r in results))
         return weather_stations(got)
 
+    jobs = {
+        ("obs.json", "weather"): (stations, None),
+        ("obs.json", "rain"): (lambda: rain_stations(fetch("O-A0002-001", None)), None),
+        ("typhoon.json", "typhoon"): (lambda: typhoons(fetch("W-C0034-005", None)), None),
+        ("forecast.json", "hourly"): (lambda: town_forecast(fetch("F-D0047-009", {"LocationName": TOWN})), "F-D0047-009"),
+        ("forecast.json", "weekly"): (lambda: town_forecast(fetch("F-D0047-011", {"LocationName": TOWN})), "F-D0047-011"),
+    }
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        done = dict(zip(jobs, ex.map(lambda j: section(j[0], j[1]), jobs.values())))
     return {
-        "obs.json": {
-            "weather": section(stations),
-            "rain": section(lambda: rain_stations(fetch("O-A0002-001", None))),
-        },
-        "typhoon.json": {
-            "typhoon": section(lambda: typhoons(fetch("W-C0034-005", None))),
-        },
-        "forecast.json": {
-            "town": TOWN,
-            # P1-5：id 由後端寫入（逐時 F-D0047-009、一週 F-D0047-011），
-            # 前端不再用 fallback 假裝是回傳值；缺 id 時前端只寫「鄉鎮預報」。
-            "hourly": section(lambda: town_forecast(fetch("F-D0047-009", {"LocationName": TOWN})), "F-D0047-009"),
-            "weekly": section(lambda: town_forecast(fetch("F-D0047-011", {"LocationName": TOWN})), "F-D0047-011"),
-        },
+        "obs.json": {"weather": done[("obs.json", "weather")], "rain": done[("obs.json", "rain")]},
+        "typhoon.json": {"typhoon": done[("typhoon.json", "typhoon")]},
+        "forecast.json": {"town": TOWN, "hourly": done[("forecast.json", "hourly")],
+                          "weekly": done[("forecast.json", "weekly")]},
     }
 
 
-def main(outdir="site/data"):
+CORE_SECTIONS = (("obs.json", "weather"), ("obs.json", "rain"),
+                 ("forecast.json", "hourly"), ("forecast.json", "weekly"))
+
+
+def merge_old(files, prevdir):
+    """修正包降級：本輪失敗的段落沿用上一輪舊資料，標 stale=True 並保留
+    原 fetched 時間與本輪 error，前端據此顯示過舊警示。回傳沿用段落數。"""
+    used = 0
+    if not prevdir:
+        return used
+    for name, payload in files.items():
+        try:
+            with open(os.path.join(prevdir, name), encoding="utf-8") as f:
+                old = json.load(f)
+        except Exception:
+            continue
+        for sec, v in payload.items():
+            if isinstance(v, dict) and not v.get("ok"):
+                ov = old.get(sec)
+                if isinstance(ov, dict) and ov.get("ok") and ov.get("data") is not None:
+                    payload[sec] = {**ov, "stale": True, "error": v.get("error")}
+                    used += 1
+    return used
+
+
+def main(outdir="site/data", prevdir=None):
     key = os.environ.get("CWA_API_KEY", "").strip()
     if not key:
         sys.exit("缺少環境變數 CWA_API_KEY（請設在 GitHub 的 Actions secrets）")
@@ -525,22 +570,32 @@ def main(outdir="site/data"):
     os.makedirs(outdir, exist_ok=True)
     ok = total = 0
     if any(v["ok"] for p in files.values() for v in p.values() if isinstance(v, dict)):
-        files["typhoon.json"]["maps"] = section(lambda: qpf_maps(key, outdir))
+        # 修正包：12h/6h/3h 三組圖平行下載，不再串行等氣象署
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_maps = ex.submit(section, lambda: qpf_maps(key, outdir))
+            f_6h = ex.submit(_safe, lambda _: qpf_public_6h(outdir), None)
+            f_3h = ex.submit(_safe, lambda _: qpf_public_3h(outdir), None)
+            files["typhoon.json"]["maps"] = f_maps.result()
+            _pub = {"6h": f_6h.result(), "3h": f_3h.result()}
+    else:
+        _pub = {}
     maps_sec = files["typhoon.json"].get("maps") or {}
     if maps_sec.get("ok"):
         # B：12h（File API）之後，再抓網站公開 6h 圖併進同一份 maps（12h 在前、6h 在後），
         # 再跑 P1-1 併圖：8 張齊全就自動多出 composite-6h-0-24.png / composite-6h-24-48.png，
         # 缺圖就按組跳過。公開圖全失敗回 []，不影響 12h；maps 本段失敗時不呼叫（維持舊行為）。
-        try:
-            maps_sec["data"] = list(maps_sec.get("data") or []) + qpf_public_6h(outdir)
-        except Exception as e:
-            print("公開 6h 圖跳過：", type(e).__name__)
+        got6 = _pub.get("6h")
+        if isinstance(got6, list):
+            maps_sec["data"] = list(maps_sec.get("data") or []) + got6
+        else:
+            print("公開 6h 圖跳過：", type(got6).__name__)
         # P2-2：再併入公開 3h 圖（平日不存在 → 回 []，什麼都不變；警報期間有圖
         # 才出現在 maps 末尾，前端 qchips3 與 composite-3h.png 才出現）。
-        try:
-            maps_sec["data"] = list(maps_sec.get("data") or []) + qpf_public_3h(outdir)
-        except Exception as e:
-            print("公開 3h 圖跳過：", type(e).__name__)
+        got3 = _pub.get("3h")
+        if isinstance(got3, list):
+            maps_sec["data"] = list(maps_sec.get("data") or []) + got3
+        else:
+            print("公開 3h 圖跳過：", type(got3).__name__)
     # P1-1 併圖：有 12h 四張就產 composite-12h.png；6h 缺圖就跳過不報錯。
     # 併圖失敗（缺 Pillow、缺圖、讀圖失敗）絕不擋部署。
     if maps_sec.get("ok"):
@@ -553,6 +608,18 @@ def main(outdir="site/data"):
             files["typhoon.json"]["composites"] = {"ok": False, "fetched": now(), "error": type(e).__name__, "data": []}
     else:
         files["typhoon.json"]["composites"] = {"ok": False, "fetched": now(), "error": "無降雨預報圖", "data": []}
+    stale_used = merge_old(files, prevdir)
+    if stale_used and prevdir and os.path.isdir(os.path.join(prevdir, "qpf")):
+        # 沿用舊 maps/composites 時，圖檔也要跟著進站，否則標籤在、圖 404
+        import shutil
+        os.makedirs(os.path.join(outdir, "qpf"), exist_ok=True)
+        for fn in os.listdir(os.path.join(prevdir, "qpf")):
+            src = os.path.join(prevdir, "qpf", fn)
+            dst = os.path.join(outdir, "qpf", fn)
+            if os.path.isfile(src) and not os.path.exists(dst):
+                shutil.copyfile(src, dst)
+    if stale_used:
+        print(f"降級沿用舊資料 {stale_used} 段（已標 stale）")
     for name, payload in files.items():
         for sec, v in payload.items():
             if isinstance(v, dict):
@@ -563,8 +630,18 @@ def main(outdir="site/data"):
         payload["built"] = now()
         with open(os.path.join(outdir, name), "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
-    if ok == 0:
-        sys.exit("全部抓取失敗，不部署（保留上一版）")
+    core_fresh = [files[n][s_].get("ok") and not files[n][s_].get("stale") for n, s_ in CORE_SECTIONS]
+    degraded = not all(core_fresh)
+    gh_out = os.environ.get("GITHUB_OUTPUT")
+    if gh_out:
+        try:
+            with open(gh_out, "a", encoding="utf-8") as f:
+                f.write(f"degraded={'true' if degraded else 'false'}\n")
+        except OSError:
+            pass
+    # 守衛只在核心資料全滅且無舊資料可沿用時擋部署；部分失敗照常部署降級版
+    if not any(core_fresh) and not stale_used:
+        sys.exit("核心資料全滅且無舊資料，不部署（保留上一版）")
 
 
 if __name__ == "__main__":
