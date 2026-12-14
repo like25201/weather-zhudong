@@ -4,9 +4,10 @@
 環境變數 MORNING_MODE: auto（排程）/ preview（只產圖）/ send（立刻產圖並傳送）"""
 import hashlib
 import json, math, os, re, shutil, sys, urllib.error, urllib.parse, urllib.request, uuid
-from datetime import datetime, time as clock
+from datetime import datetime, time as clock, timedelta
 
 import fetch
+import insights
 import notify
 
 START, FALLBACK, END = clock(5, 40), clock(6, 10), clock(8, 0)   # 開始、不再等雨量圖、放棄
@@ -33,7 +34,9 @@ def county_summary(el, day):
         got = [int(v) for h, v in rows("3小時降雨機率", "ProbabilityOfPrecipitation") if a <= h < b]
         pops.append(max(got) if got else None)
     wx = [v for h, v in rows("天氣現象", "Weather") if h >= 6]
-    return (min(temps) if temps else None, max(temps) if temps else None, pops, wx)
+    rhs = [float(v) for h, v in rows("相對濕度", "RelativeHumidity") if h >= 6]
+    return (min(temps) if temps else None, max(temps) if temps else None, pops, wx,
+            max(rhs) if rhs else None)
 
 
 def county_overview(data, day, county="新竹縣"):
@@ -63,8 +66,10 @@ def regions(summaries):
         for i in range(3):
             p = mean(g[2][i] for g in got)
             pops.append(None if p is None else int(p / 10 + 0.5) * 10)
+        rh = mean(g[4] for g in got if len(g) > 4)
         out.append({"name": name, "lo": None if lo is None else round(lo), "hi": None if hi is None else round(hi),
-                    "pops": pops, "wx": [w for g in got for w in g[3]], "count": len(got), "total": len(counties)})
+                    "pops": pops, "wx": [w for g in got for w in g[3]], "rh": rh,
+                    "count": len(got), "total": len(counties)})
     return out
 
 
@@ -83,18 +88,8 @@ def kind(r):
 
 
 def phrase(r):
-    hi = r["hi"]
-    if hi is None:
-        return "無資料"
-    wet = max((p for p in r["pops"] if p is not None), default=0) >= 60
-    if hi <= 20:
-        return "濕冷" if wet else "偏冷"
-    if wet:
-        return "有雨濕涼" if hi <= 26 else "有雨偏悶"
-    if hi >= 29:
-        return "溫暖偏熱"
-    return "舒適溫暖" if hi >= 24 else "涼爽舒適"
-
+    # 舒適度用詞納入濕度/降雨（insights.comfort_phrase）：濕冷天不得寫涼爽舒適。
+    return insights.region_phrase(r)
 
 def font(size, weight="Regular"):
     from PIL import ImageFont
@@ -368,7 +363,7 @@ def wrap(d, text, f, width, max_lines):
     return [l for l in lines if l]
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None):
+def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
     img = Image.new("RGB", (1080, 1360 + UP), PANEL)
@@ -396,8 +391,10 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
             rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
     # P1-2：雨勢摘要（今日最大雨量約 XXmm（地區）），全寬置中畫在雙圖下方、五區名稱上方；
     # 26pt 會碰到 52pt 的區名，改用 24pt、y=704+UP（區名頂緣約 722+UP，留空隙）。
-    if rain_summary:
-        d.text((540, 712 + UP), rain_summary, font=font(24, "Bold"), fill=INK2, anchor="mm")
+    # 一句話結論與雨勢摘要共用同一行（build 已合併文字），避免壓到區名
+    line = headline or rain_summary
+    if line:
+        d.text((540, 712 + UP), line, font=font(25, "Bold"), fill="#1747A6" if headline else INK2, anchor="mm")
     if overview:
         d.text((16, 84 + SURF_H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
         top = 84 + SURF_H + 50
@@ -482,6 +479,43 @@ def need(state, now, mode, statedir):
     if not due(now):
         return False
     return not (made_today(state, now, statedir) and scheduled(state))
+
+
+def distribution_periods(data, day):
+    """四時段（清晨/中午/傍晚/深夜）五區溫度與天氣，供 insights.render_distribution。"""
+    out = []
+    for label, hour in (("清晨", 6), ("中午", 12), ("傍晚", 18), ("深夜", 21)):
+        rows = []
+        for name, counties_ in REGIONS:
+            temps, wxs = [], []
+            for c in counties_:
+                el = data.get(c, {})
+                for r in el.get("溫度", []):
+                    if (r.get("t") or "").startswith(day) and int(r["t"][11:13]) == hour and r.get("Temperature") is not None:
+                        temps.append(float(r["Temperature"]))
+                for r in el.get("天氣現象", []):
+                    if (r.get("t") or "").startswith(day) and int(r["t"][11:13]) <= hour and r.get("Weather"):
+                        wxs.append(r["Weather"])
+            rows.append({"name": name, "temp": mean(temps), "wx": wxs[-1] if wxs else ""})
+        out.append((label, rows))
+    return out
+
+
+def outlook_region_days(data, now):
+    """五區未來展望（縣市預報涵蓋範圍內，至多四日）。"""
+    out = []
+    for name, counties_ in REGIONS:
+        days = []
+        for i in range(4):
+            day = (now + timedelta(days=i)).date().isoformat()
+            sums = [county_summary(data[c], day) for c in counties_ if c in data]
+            lo = mean(g[0] for g in sums); hi = mean(g[1] for g in sums)
+            pops = [p for g in sums for p in g[2] if p is not None]
+            if lo is None and hi is None:
+                continue
+            days.append({"date": day, "lo": lo, "hi": hi, "pop": max(pops) if pops else None})
+        out.append((name, days))
+    return out
 
 
 def counties(records):
@@ -575,17 +609,43 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     note += f"。雨量圖 {issued:%m/%d %H:%M} 版" if issued else "。雨量圖時間不明"
     note += f"。地面圖 {surface_issued:%m/%d %H:%M} 版" if surface_issued else "。地面圖時間不明"
     note += "。僅供參考，以中央氣象署官網為準"
-    extra = {"overview": overview} if (overview := county_overview(data, now.date().isoformat())) else {}
+    overview = county_overview(data, now.date().isoformat())
+    extra = {"overview": overview} if overview else {}
+    tomorrow = (now + timedelta(days=1)).date().isoformat()
+    t_sums = {c: county_summary(data[c], tomorrow) for _, cs in REGIONS for c in cs if c in data}
+    headline = insights.headline(regs, regions(t_sums), overview or "")
+    if headline:
+        extra["headline"] = headline
     # P1-2：雨勢摘要（圖色估計，僅供參考）。雨量圖檔不存在／讀不到就沒有摘要，早報照做。
     # draw 是測試用的 mock 時可能不接受 rain_summary kwarg，所以只有估到值才傳。
     if rain_path and os.path.exists(rain_path):
         summary = rain_summary_text(rain_max_from_image(rain_path))
         if summary:
             extra["rain_summary"] = summary
-    draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
+            if extra.get("headline"):
+                extra["headline"] = extra["headline"] + summary
+    try:
+        draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
+    except TypeError:
+        # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
+        extra.pop("headline", None); extra.pop("rain_summary", None)
+        draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
     same_day = bool(state) and state.get("date") == now.date().isoformat() and datetime.fromisoformat(state["made"]).time() >= START
+    # 分布圖/週展望圖：產不出來就沒有，不擋早報與部署。
+    stamp = f"{now:%m/%d %H:%M} 產圖"
+    has_dist = insights.render_distribution(os.path.join(statedir, "distribution.jpg"),
+                                            distribution_periods(data, now.date().isoformat()), stamp)
+    region_days = outlook_region_days(data, now)
+    home_days = dict(region_days).get("竹、苗", [])
+    triggered, reasons = insights.outlook_trigger(home_days)
+    has_outlook = insights.render_outlook(os.path.join(statedir, "outlook.jpg"), region_days, stamp,
+                                          reasons if triggered else None)
+    fc = load(os.path.join(outdir, "forecast.json"), {}) or {}
+    warning = ((fc.get("insights") or {}).get("data") or {}).get("warning")
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
+                      "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
+                      "outlook_triggered": triggered, "warning": warning,
                       "sent": same_day and state.get("sent", False),
                       "regs": [{"name": r["name"], "lo": r["lo"], "hi": r["hi"]} for r in regs]})
     print("早報已產生", [(r["name"], r["lo"], r["hi"], r["pops"], r["count"], r["total"]) for r in regs])
@@ -629,9 +689,17 @@ def publish(outdir, statedir, now):
     for f in sorted(os.listdir(hist)):
         if f.startswith("morning-"):
             shutil.copyfile(os.path.join(hist, f), os.path.join(outdir, f))
+    extra_files = {}
+    for key in ("distribution", "outlook"):
+        src = os.path.join(statedir, key + ".jpg")
+        if state.get(key) and os.path.exists(src):
+            fname = f"{key}-{now:%Y%m%d}.jpg"
+            shutil.copyfile(src, os.path.join(outdir, fname))
+            extra_files[key] = fname
     dump(os.path.join(outdir, "morning.json"),
          {"date": state["date"], "file": name, "made": state["made"],
-          "preview": preview_name if has_preview else None})
+          "preview": preview_name if has_preview else None,
+          "headline": state.get("headline"), **extra_files})
     return name
 
 
@@ -675,6 +743,14 @@ def push(statedir, now, mode, env, sender=push_image):
         sent = sender(token, user, url, key)
     if not sent:
         return False
+    # 提前預警文字：同一則警告只推一次（以內容去重），失敗不影響早報已送出狀態。
+    warn = state.get("warning")
+    if warn and state.get("warning_sent") != warn:
+        try:
+            if notify.send(env, warn, str(uuid.uuid5(uuid.NAMESPACE_URL, "warn/" + warn))):
+                state = {**state, "warning_sent": warn}
+        except Exception:
+            pass
     dump(state_path, {**state, "sent": True})
     print("早報已推播")
     return True

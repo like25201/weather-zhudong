@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""規則式判讀摘要、溫度/天氣分布圖、週展望與提前預警（改進包）。
+
+全部用既有氣象署鄉鎮/縣市預報資料推導，措辭與版式皆本站原創，
+不複製任何付費服務的文字、版式、logo 或配色。
+純函式優先；畫圖失敗一律回 False，不擋部署。
+"""
+from datetime import datetime, timedelta
+
+# 本站淺色總帳風（與早報/前端一致）
+BG, CARD, INK, SUB, LINE, BLUE, TEAL = "#F2F5FB", "#FFFFFF", "#142038", "#55627D", "#D9E1EF", "#1747A6", "#0891B2"
+RED, GREEN = "#C62828", "#157347"
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
+    """舒適度用詞：納入降雨機率、濕度與天氣現象（台灣體感）。
+
+    實測教訓（2026-12-14）：竹苗 18-21°、降雨機率 40%、濕度 87-90%
+    寫「涼爽舒適」不準，體感是濕涼。只看高溫會誤判，濕冷要先判。
+    """
+    if hi is None:
+        return "無資料"
+    pop = pop or 0
+    wet = pop >= 40 or (wx and "雨" in str(wx))
+    damp = rh is not None and rh >= 80
+    if hi <= 20:
+        return "濕冷" if (wet or damp) else "偏冷"
+    if hi <= 23 and (wet or damp):
+        return "濕涼"
+    if pop >= 60:
+        return "有雨濕涼" if hi <= 26 else "有雨偏悶"
+    if hi >= 29:
+        return "溫暖偏熱"
+    return "舒適溫暖" if hi >= 24 else "涼爽舒適"
+
+
+def region_phrase(r):
+    """早報五區用：r 需有 hi/lo/pops/wx，可選 rh（平均相對濕度）。"""
+    pops = [p for p in r.get("pops", []) if p is not None]
+    return comfort_phrase(r.get("hi"), r.get("lo"), max(pops) if pops else 0,
+                          r.get("rh"), " ".join(r.get("wx", [])))
+
+
+def headline(today, tomorrow=None, overview=""):
+    """一句話結論。today/tomorrow: 五區 regs（morning.regions 格式）。
+
+    規則：概況文字含鋒面/東北季風就點名；竹苗與北桃降雨機率、溫度
+    與明日變化組句。資料不足回 None（不硬湊、不擋部署）。
+    """
+    if not today:
+        return None
+    by = {r["name"]: r for r in today}
+    home = by.get("竹、苗") or today[0]
+    if home.get("hi") is None:
+        return None
+    parts = []
+    ov = overview or ""
+    if "鋒面" in ov:
+        parts.append("鋒面影響")
+    elif "東北季風" in ov or "東北風" in ov:
+        parts.append("東北季風影響")
+    pop = max([p for p in home.get("pops", []) if p is not None], default=0)
+    phrase = region_phrase(home)
+    if pop >= 60:
+        parts.append(f"竹苗降雨機率最高 {pop}%，出門記得帶傘")
+    elif pop >= 40:
+        parts.append(f"竹苗有短暫雨機會（{pop}%），{phrase}")
+    else:
+        parts.append(f"竹苗{phrase}，{home['lo']}-{home['hi']}°")
+    if tomorrow:
+        tby = {r["name"]: r for r in tomorrow}
+        th = tby.get("竹、苗")
+        if th and th.get("hi") is not None and home.get("hi") is not None:
+            drop = home["hi"] - th["hi"]
+            if drop >= 4:
+                parts.append(f"明天明顯轉涼，高溫降約 {drop}°")
+            elif drop <= -4:
+                parts.append(f"明天回暖，高溫升約 {-drop}°")
+    return "；".join(parts) + "。"
+
+
+def daily_series(weekly):
+    """一週預報（fetch.town_forecast 格式，逐 12 小時）→ 每日彙整。
+
+    回 [{date, lo, hi, pop, rh, wx}]，依日期排序；缺值保留 None。
+    """
+    days = {}
+    def rows(name, key):
+        for r in (weekly or {}).get(name, []):
+            t = r.get("t") or ""
+            if len(t) >= 10:
+                yield t[:10], r.get(key)
+    for date, v in rows("最低溫度", "MinTemperature"):
+        d = days.setdefault(date, {"date": date, "lo": None, "hi": None, "pop": None, "rh": None, "wx": []})
+        v = _num(v)
+        if v is not None:
+            d["lo"] = v if d["lo"] is None else min(d["lo"], v)
+    for date, v in rows("最高溫度", "MaxTemperature"):
+        d = days.setdefault(date, {"date": date, "lo": None, "hi": None, "pop": None, "rh": None, "wx": []})
+        v = _num(v)
+        if v is not None:
+            d["hi"] = v if d["hi"] is None else max(d["hi"], v)
+    for date, v in rows("12小時降雨機率", "ProbabilityOfPrecipitation"):
+        d = days.setdefault(date, {"date": date, "lo": None, "hi": None, "pop": None, "rh": None, "wx": []})
+        v = _num(v)
+        if v is not None:
+            d["pop"] = v if d["pop"] is None else max(d["pop"], v)
+    for date, v in rows("平均相對濕度", "RelativeHumidity"):
+        d = days.setdefault(date, {"date": date, "lo": None, "hi": None, "pop": None, "rh": None, "wx": []})
+        v = _num(v)
+        if v is not None:
+            d["rh"] = v if d["rh"] is None else max(d["rh"], v)
+    for date, v in rows("天氣現象", "Weather"):
+        d = days.setdefault(date, {"date": date, "lo": None, "hi": None, "pop": None, "rh": None, "wx": []})
+        if v:
+            d["wx"].append(v)
+    return [days[k] for k in sorted(days)]
+
+
+def outlook_trigger(days):
+    """週展望是否值得產圖/推播：明顯變化才做，平常不吵。
+
+    觸發：未來 7 天內任一日高溫較前一日降 >=4°、低溫 <=15°、
+    或降雨機率 >=60%。回 (是否觸發, 理由清單)。
+    """
+    reasons = []
+    for prev, cur in zip(days, days[1:]):
+        if prev.get("hi") is not None and cur.get("hi") is not None and prev["hi"] - cur["hi"] >= 4:
+            reasons.append(f"{cur['date'][5:]} 高溫降約 {round(prev['hi'] - cur['hi'])}°")
+    for d in days[1:]:
+        if d.get("lo") is not None and d["lo"] <= 15:
+            reasons.append(f"{d['date'][5:]} 低溫下探 {round(d['lo'])}°")
+            break
+    for d in days[1:]:
+        if d.get("pop") is not None and d["pop"] >= 60:
+            reasons.append(f"{d['date'][5:]} 降雨機率 {round(d['pop'])}%")
+            break
+    return bool(reasons), reasons
+
+
+def early_warning(days, today=None):
+    """提前 2-3 天預警文字；無明顯事件回 None。
+
+    事件：未來 1-3 天低溫 <=15°、單日高溫降 >=4°、降雨機率 >=60%
+    且較今日上升 >=30 個百分點。回傳含事件日期的 dict 供去重。
+    """
+    if len(days) < 2:
+        return None
+    base_pop = days[0].get("pop") or 0
+    hits = []
+    for prev, cur in zip(days, days[1:4]):
+        tags = []
+        if cur.get("lo") is not None and cur["lo"] <= 15:
+            tags.append(f"低溫約 {round(cur['lo'])}°")
+        if prev.get("hi") is not None and cur.get("hi") is not None and prev["hi"] - cur["hi"] >= 4:
+            tags.append(f"高溫降約 {round(prev['hi'] - cur['hi'])}°")
+        if cur.get("pop") is not None and cur["pop"] >= 60 and cur["pop"] - base_pop >= 30:
+            tags.append(f"降雨機率升至 {round(cur['pop'])}%")
+        if tags:
+            hits.append((cur["date"], tags))
+    if not hits:
+        return None
+    date, tags = hits[0]
+    label = f"{int(date[5:7])}/{int(date[8:10])}"
+    return {"date": date,
+            "text": f"天氣提前預警：{label} 竹東一帶將有明顯變化（{'、'.join(tags)}），"
+                    f"請留意保暖與降雨。資料：中央氣象署一週預報。"}
+
+
+def _font(size, weight="Regular"):
+    from PIL import ImageFont
+    for path, idx in ((f"/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc", 3),
+                      (f"/usr/share/fonts/truetype/noto/NotoSansCJK-{weight}.ttc", 0)):
+        try:
+            return ImageFont.truetype(path, size, index=idx)
+        except Exception:
+            continue
+    raise OSError("找不到 Noto Sans CJK 字型")
+
+
+def _temp_color(t):
+    if t is None:
+        return "#E8EDF5"
+    if t <= 15:
+        return "#7FB3E8"
+    if t <= 20:
+        return "#A8D8EA"
+    if t <= 25:
+        return "#F6E7B4"
+    if t <= 29:
+        return "#F9C784"
+    return "#F1948A"
+
+
+def render_distribution(path, periods, stamp):
+    """溫度/天氣分布圖（原創版式）：四時段 × 五區溫度色塊＋天氣文字。
+
+    periods: [(時段名, [ {name, temp, wx}, ...五區 ]), ...]
+    失敗（缺 Pillow/字型/資料）回 False，不丟例外、不擋部署。
+    """
+    try:
+        from PIL import Image, ImageDraw
+        if not periods or any(len(rows) < 5 for _, rows in periods):
+            return False
+        W, H = 1080, 240 + len(periods) * 190
+        img = Image.new("RGB", (W, H), BG)
+        d = ImageDraw.Draw(img)
+        d.rectangle([0, 0, W, 96], fill=BLUE)
+        d.text((32, 48), "溫度與天氣分布", font=_font(40, "Bold"), fill="#FFFFFF", anchor="lm")
+        d.text((W - 32, 48), stamp, font=_font(26), fill="#FFFFFF", anchor="rm")
+        y = 120
+        for label, rows in periods:
+            d.text((32, y + 20), label, font=_font(30, "Bold"), fill=INK, anchor="lm")
+            y += 56
+            bw = (W - 64 - 4 * 12) // 5
+            for i, r in enumerate(rows[:5]):
+                x = 32 + i * (bw + 12)
+                d.rounded_rectangle([x, y, x + bw, y + 118], radius=18,
+                                    fill=_temp_color(r.get("temp")), outline=LINE, width=2)
+                d.text((x + bw // 2, y + 28), r["name"], font=_font(28, "Bold"), fill=INK, anchor="mm")
+                temp = "–" if r.get("temp") is None else f"{round(r['temp'])}°"
+                d.text((x + bw // 2, y + 68), temp, font=_font(36, "Bold"), fill=INK, anchor="mm")
+                d.text((x + bw // 2, y + 100), (r.get("wx") or "")[:6], font=_font(22), fill=SUB, anchor="mm")
+            y += 134
+        d.text((W // 2, H - 28), "資料來源：中央氣象署縣市預報（各區為縣市平均），僅供參考",
+               font=_font(22), fill=SUB, anchor="mm")
+        img.save(path, "JPEG", quality=88, optimize=True)
+        return True
+    except Exception:
+        return False
+
+
+def render_outlook(path, region_days, stamp, reasons=None):
+    """週展望圖（原創版式）：五區 × 未來四日溫度與降雨機率表。
+
+    region_days: [(區名, [ {date, lo, hi, pop}, ... ]), ...]
+    失敗回 False，不擋部署。
+    """
+    try:
+        from PIL import Image, ImageDraw
+        if not region_days or not region_days[0][1]:
+            return False
+        cols = min(4, len(region_days[0][1]))
+        W, H = 1080, 300 + len(region_days) * 108
+        img = Image.new("RGB", (W, H), BG)
+        d = ImageDraw.Draw(img)
+        d.rectangle([0, 0, W, 96], fill=TEAL)
+        d.text((32, 48), "未來四日展望", font=_font(40, "Bold"), fill="#FFFFFF", anchor="lm")
+        d.text((W - 32, 48), stamp, font=_font(26), fill="#FFFFFF", anchor="rm")
+        if reasons:
+            d.text((32, 128), "變化重點：" + "；".join(reasons[:3]), font=_font(27, "Bold"), fill=RED, anchor="lm")
+        x0, bw = 190, (W - 190 - 32) // cols
+        dates = [d_["date"] for d_ in region_days[0][1][:cols]]
+        for j, date in enumerate(dates):
+            dt = datetime.fromisoformat(date)
+            d.text((x0 + j * bw + bw // 2, 186), f"{dt:%m/%d}（{'一二三四五六日'[dt.weekday()]}）",
+                   font=_font(27, "Bold"), fill=INK, anchor="mm")
+        y = 220
+        for name, days in region_days:
+            d.text((32, y + 44), name, font=_font(32, "Bold"), fill=INK, anchor="lm")
+            for j, day in enumerate(days[:cols]):
+                x = x0 + j * bw
+                pop = day.get("pop")
+                fill = "#D6EAF8" if (pop or 0) >= 60 else "#EAF2F8" if (pop or 0) >= 40 else CARD
+                d.rounded_rectangle([x + 5, y, x + bw - 5, y + 92], radius=16, fill=fill, outline=LINE, width=2)
+                temp = "–" if day.get("lo") is None else f"{round(day['lo'])}-{round(day['hi'])}°"
+                d.text((x + bw // 2, y + 32), temp, font=_font(31, "Bold"), fill=INK, anchor="mm")
+                d.text((x + bw // 2, y + 68), "雨 –" if pop is None else f"雨 {round(pop)}%",
+                       font=_font(23), fill=SUB, anchor="mm")
+            y += 108
+        d.text((W // 2, H - 28), "資料來源：中央氣象署一週預報，僅供參考，以中央氣象署官網為準",
+               font=_font(22), fill=SUB, anchor="mm")
+        img.save(path, "JPEG", quality=88, optimize=True)
+        return True
+    except Exception:
+        return False

@@ -93,12 +93,41 @@ jobs:
         run: pip install -q pillow
         continue-on-error: true
         timeout-minutes: 3
+      - uses: actions/cache/restore@v6
+        with:
+          path: alert-state.json
+          key: alert-state-${{ github.run_id }}
+          restore-keys: alert-state-
+        continue-on-error: true
+        timeout-minutes: 2
       - id: fetch
         run: python scripts/fetch.py site/data
-        timeout-minutes: 4           # 卡住或失敗都不能擋住後面的通知
+        timeout-minutes: 8           # 氣象署慢速實測多次逾時 4 分鐘（2026-12-12~14），放寬；卡住仍不能擋後面通知
         continue-on-error: true
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      - name: 抓取失敗主動告警（2 小時節流，失敗不擋部署流程）
+        if: steps.fetch.outcome != 'success'
+        run: python scripts/health_alert.py alert-state.json fail
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SITE_URL: https://like25201.github.io/weather-zhudong/
+      - name: 抓取恢復記錄（重置告警節流）
+        if: steps.fetch.outcome == 'success'
+        run: python scripts/health_alert.py alert-state.json ok
+        continue-on-error: true
+        timeout-minutes: 1
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('alert-state.json') != ''
+        with:
+          path: alert-state.json
+          key: alert-state-${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 2
       - name: 雷達其餘處理（準確度、回放圖、外推；通知已在前面送出）
         run: python scripts/radar.py site/data notify-state.json rest
         env:

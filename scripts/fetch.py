@@ -275,12 +275,18 @@ QPF_MAPS = [(m["dataset"], m["label"]) for m in QPF_MAPS_12H]
 IMAGE_TYPES = ((b"\x89PNG", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF8", "gif"))
 
 
-def download(url, timeout=15):
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
-            return r.read()
-    except Exception as e:               # 不可印出 url（含授權碼）
-        raise RuntimeError(f"下載失敗 {getattr(e, 'code', type(e).__name__)}")
+def download(url, timeout=30, tries=3):
+    # 氣象署慢速曾多次拖垮整輪（2026-12-12~14）：重試+退避，單次逾時放寬。
+    err = "未知錯誤"
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
+                return r.read()
+        except Exception as e:               # 不可印出 url（含授權碼）
+            err = f"下載失敗 {getattr(e, 'code', type(e).__name__)}"
+        if attempt + 1 < tries:
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(err)
 
 
 # 公開圖新舊上限（小時）：氣象署 QPF 一天發布 4 次，超過 12 小時沒更新就是舊檔。
@@ -289,10 +295,12 @@ def download(url, timeout=15):
 PUBLIC_MAX_AGE_HOURS = 12
 
 
-def download_meta(url, timeout=15):
+def download_meta(url, timeout=30, tries=3):
     """下載並回傳 (body, last_modified)。last_modified 是 aware datetime，
     伺服器沒給或解析失敗就是 None（呼叫端當成無法驗證新舊處理）。"""
-    try:
+    err = "未知錯誤"
+    for attempt in range(tries):
+      try:
         with urllib.request.urlopen(url, timeout=timeout) as r:
             dt = None
             lm = r.headers.get("Last-Modified")
@@ -302,8 +310,11 @@ def download_meta(url, timeout=15):
                 except (TypeError, ValueError):
                     dt = None
             return r.read(), dt
-    except Exception as e:               # 不可印出 url（含授權碼）
-        raise RuntimeError(f"下載失敗 {getattr(e, 'code', type(e).__name__)}")
+      except Exception as e:               # 不可印出 url（含授權碼）
+        err = f"下載失敗 {getattr(e, 'code', type(e).__name__)}"
+      if attempt + 1 < tries:
+        time.sleep(2 * (attempt + 1))
+    raise RuntimeError(err)
 
 
 def _public_result(result):
@@ -449,6 +460,27 @@ def qpf_public_3h(outdir, get=download_meta, budget=60, clock=time.monotonic, no
                        now_fn or (lambda: datetime.now(timezone.utc)))
 
 
+def town_insights(weekly):
+    """竹東一句話結論＋提前預警（規則式，insights.py）。估不到回空 dict，不擋部署。"""
+    import insights
+    days = insights.daily_series(weekly)
+    if not days:
+        return {}
+    today = days[0]
+    regs = [{"name": "竹、苗", "lo": None if today["lo"] is None else round(today["lo"]),
+             "hi": None if today["hi"] is None else round(today["hi"]),
+             "pops": [None if today["pop"] is None else round(today["pop"])],
+             "wx": today["wx"], "rh": today["rh"]}]
+    tomorrow = None
+    if len(days) > 1 and days[1]["hi"] is not None:
+        tomorrow = [{"name": "竹、苗", "lo": round(days[1]["lo"] or 0), "hi": round(days[1]["hi"]),
+                     "pops": [], "wx": days[1]["wx"]}]
+    warn = insights.early_warning(days)
+    return {"headline": insights.headline(regs, tomorrow),
+            "warning": warn["text"] if warn else None,
+            "days": [{**d, "wx": d["wx"][:2]} for d in days[:7]]}
+
+
 def build(fetch):
     """fetch(dataset, params) → records。分段處理，一段失敗不影響其他段。"""
     def stations():
@@ -485,6 +517,11 @@ def main(outdir="site/data"):
     if not key:
         sys.exit("缺少環境變數 CWA_API_KEY（請設在 GitHub 的 Actions secrets）")
     files = build(lambda ds, p: get(ds, key, p))
+    # 一句話結論：直接用已抓到的一週預報算，不多打一次 API；失敗只少一張卡。
+    weekly_sec = files["forecast.json"].get("weekly") or {}
+    files["forecast.json"]["insights"] = (
+        section(lambda: town_insights(weekly_sec["data"])) if weekly_sec.get("ok")
+        else {"ok": False, "fetched": now(), "error": "一週預報失敗", "data": None})
     os.makedirs(outdir, exist_ok=True)
     ok = total = 0
     if any(v["ok"] for p in files.values() for v in p.values() if isinstance(v, dict)):

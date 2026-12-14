@@ -21,7 +21,13 @@ import os, re
 from datetime import datetime, timedelta, timezone
 
 TPE = timezone(timedelta(hours=8))
-CYCLES = (2, 8, 14, 20)   # 推算：氣象署每 6 小時一個預報起算時刻（台灣時間 02/08/14/20）
+CYCLES = (2, 8, 14, 20)   # 6h 圖有效起點（台灣時間）；12h 圖只有 08/20
+# 實測證據（2026-12-11~14 四天實測 + 圖內印字）：
+#   發布 05:30/11:30/17:30/23:30 的 6h 圖，有效起點 08/14/20/02（發布+2.5h）；
+#   12h 圖只在 05:30/17:30 兩報，有效起點 08/20，中午抓到的仍是早上那報。
+#   圖資時間（Sent/Last-Modified）比圖內發布時間早約 0.5~1.2 小時（實測最長 69 分鐘）。
+# 舊公式「圖資-2h 後取最近 02/08/14/20、12h/6h 共用」因此系統性早 6 小時，
+# 且中午時 12h 偶然正確、6h 仍差 6 小時——型態隨發布時間變，不能加減常數修。
 
 # 本站品牌色（青綠），刻意不用對方的深藍標頭配色。
 BRAND, BRAND_DARK, INK, SUB, FOOT = "#0F766E", "#0B5E57", "#142038", "#55627D", "#6E767B"
@@ -48,18 +54,29 @@ def parse_hours(label):
     return (int(m.group(1)), int(m.group(2))) if m else None
 
 
-def forecast_base(issued):
-    """由圖資時間（File API 的 Sent）推算預報起算時刻。
-    推算依據：2026-12-11 一張實圖上標示起算 08:00、圖資時間 10:59（發布約 11:30），
-    所以取「圖資時間減 2 小時」之前最近的 02/08/14/20 點。這是推論，只有一個實例佐證，
-    顯示時一律標「推算」，並以圖上標示的有效時間為準。"""
+def forecast_base(issued, group="6h"):
+    """由圖資時間推算該組圖的有效起點（第一格 valid start）。
+
+    作法：圖資時間 +80 分鐘後，往下取最近的發布時刻（6h 組每 6 小時、
+    12h 組每 12 小時，皆以 05:30 為錨），有效起點 = 發布 +2.5 小時。
+    +80 分鐘是容許圖資時間比圖內發布時間早出現（實測最長早 69 分鐘）；
+    12h/6h 必須分開算，共用起點正是舊標籤差 6 小時的根因。
+    解析不到回 None，呼叫端改標相對時段，不硬湊真實時間。
+    """
     try:
-        t = datetime.fromisoformat(str(issued).replace(" ", "T")).astimezone(TPE) - timedelta(hours=2)
+        t = datetime.fromisoformat(str(issued).replace(" ", "T"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=TPE)
+        t = t.astimezone(TPE) + timedelta(minutes=80)
     except (TypeError, ValueError):
         return None
-    hrs = [h for h in CYCLES if h <= t.hour]
-    day = t.replace(minute=0, second=0, microsecond=0)
-    return day.replace(hour=hrs[-1]) if hrs else (day - timedelta(days=1)).replace(hour=CYCLES[-1])
+    period = 12 if group == "12h" else 6
+    anchor = t.replace(hour=5, minute=30, second=0, microsecond=0)
+    while anchor > t:
+        anchor -= timedelta(hours=period)
+    while anchor + timedelta(hours=period) <= t:
+        anchor += timedelta(hours=period)
+    return anchor + timedelta(hours=2, minutes=30)
 
 
 def real_span(label, base):
@@ -128,8 +145,11 @@ def build_composites(outdir, maps):
         hrs = parse_hours(m.get("label"))
         if hrs and m.get("group") in ("12h", "6h", "3h"):
             by_hours.setdefault(m["group"], {})[hrs] = m
-    first12 = next((m.get("issued") for m in (maps or []) if m.get("group") == "12h" and m.get("issued")), None)
-    base = forecast_base(first12) if first12 else None
+    # 每組用自己的圖資時間算起點（12h/6h 發布節奏不同，不可共用）
+    bases = {}
+    for g in ("12h", "6h"):
+        iss = next((m.get("issued") for m in (maps or []) if m.get("group") == g and m.get("issued")), None)
+        bases[g] = forecast_base(iss, g) if iss else None
     out = []
     for filename, title, group, spans in COMPOSITES:
         tiles = []
@@ -141,7 +161,7 @@ def build_composites(outdir, maps):
                 ok = False
                 break
             # 3h 圖的起算時刻沒有佐證，不標真實時間；12h／6h 標（6h 與 12h 同一時間發布，推算同一起算點）
-            shown = real_span(m["label"], base) if group in ("12h", "6h") else m["label"]
+            shown = real_span(m["label"], bases.get(group)) if group in ("12h", "6h") else m["label"]
             tiles.append((shown, path, m.get("issued")))
         if not ok:
             print(f"併圖跳過 {filename}：{group} {spans[0][0]}–{spans[-1][1]} 小時缺圖")

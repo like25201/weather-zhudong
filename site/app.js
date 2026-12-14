@@ -86,7 +86,7 @@ async function load() {
 }
 
 function render() {
-  for (const f of [renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNowcast, renderNow, renderWear, renderHourly, renderWeek, renderObs, renderMorning]) {
+  for (const f of [renderHeadline, renderAccuracy, renderTyphoon, renderMaps, renderRainLine, renderRadar, renderNowcast, renderNow, renderWear, renderHourly, renderWeek, renderObs, renderMorning]) {
     try { f(); } catch (e) { $("diag").hidden = false; $("diag").textContent += `\n畫面錯誤 ${f.name}：${e.message}`; console.error(e); }
   }
 }
@@ -487,8 +487,24 @@ function renderAccuracy() {
   const n = r => a.alerts.filter(x => x.result === r).length;
   const rows = [["通知後 1 小時內有下", n("hit")], ["通知了但沒下（誤報）", n("false")], ["沒提前通知就下了（漏報）", a.misses.length],
     ["通知前雨量站已有雨", n("raining")], ["缺資料無法判定", n("unknown")], ["等待結果", n(null)]];
-  $("acc").innerHTML = rows.map(([k,v]) => `<div class="row"><span>${k}</span><span>${v} 次</span></div>`).join("");
+  const judged = n("hit") + n("false");
+  const plain = judged ? `<p class="plain">白話講：共通知 ${judged} 次，其中 ${n("hit")} 次真的在 1 小時內下雨` +
+    `（約 ${Math.round(n("hit") / judged * 100)}%）；另外漏報 ${a.misses.length} 次。</p>` : "";
+  $("acc").innerHTML = plain + rows.map(([k,v]) => `<div class="row"><span>${k}</span><span>${v} 次</span></div>`).join("");
   $("asrc").textContent = `自 ${stamp(a.since)} 起，最多保留 90 天。對照雨量站：${a.station || NA}，最後讀到 ${a.last_seen ? stamp(a.last_seen) : NA}。含 LINE 未送出時符合條件的紀錄。`;
+}
+
+/* ---------- 一句話結論（首頁置頂，規則式判讀） ---------- */
+function renderHeadline() {
+  const el = $("headline");
+  if (!el) return;
+  const ins = state.fc?.insights;
+  const ok = ins?.ok && ins.data?.headline && ageMin(ins.fetched) <= 12*60;
+  el.hidden = !ok;
+  if (!ok) return;
+  const warn = ins.data.warning ? `<p class="warnline">⚠ ${esc(ins.data.warning)}</p>` : "";
+  el.innerHTML = `<h2>今日重點</h2><p class="headline">${esc(ins.data.headline)}</p>${warn}` +
+    `<p class="src">依中央氣象署預報自動判讀，抓取 ${stamp(ins.fetched)}；僅供參考。</p>`;
 }
 
 /* ---------- 颱風 ---------- */
@@ -547,17 +563,20 @@ const qpfExpected = { "12h": 4, "6h": 8, "3h": 4 };
 /* 併圖存在 typhoon.json 的 composites.data（fetch.py main 在 qpf_maps() 後產生，
    有 12h 四張才產 composite-12h.png；6h 缺圖就跳過，該組不會出現在清單裡）。
    舊資料沒有 composites 欄位時，併圖列自動隱藏，單張邏輯不變。 */
-/* 預報起算時刻（推算）：圖資時間減 2 小時後，取最近的台灣時間 02/08/14/20 點。
-   只有 2026-12-11 一張實圖佐證，所以畫面一律標「推算」，以圖上有效時間為準。 */
-const qpfBase = list => {
-  const iso = list.find(m => qpfGroup(m) === "12h" && m.issued)?.issued;
+/* 有效起點推算（與 scripts/composite.py forecast_base 同邏輯，改一邊要改另一邊）：
+   6h 圖發布 05:30/11:30/17:30/23:30、有效起點發布+2.5h；12h 圖只有 05:30/17:30 兩報，
+   中午抓到的仍是早上那報。圖資時間比圖內發布早約 0.5~1.2 小時，故先 +80 分鐘再取發布時刻。
+   舊公式（圖資-2h、兩組共用）系統性早 6 小時，2026-12-11~14 實測證實，勿改回去。 */
+const qpfBase = (list, group) => {
+  const iso = list.find(m => qpfGroup(m) === group && m.issued)?.issued;
   if (!iso) return null;
-  const t = Date.parse(iso) - 2*3600e3 + 8*3600e3;           // 換成台灣時間的「假 UTC」
-  const hours = [2, 8, 14, 20], d = new Date(t), h = d.getUTCHours();
-  const pick = hours.filter(x => x <= h).pop();
-  const base = pick == null ? Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - 1, 20)
-                            : Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), pick);
-  return base - 8*3600e3;                                      // 回到真正的時間戳
+  const period = (group === "12h" ? 12 : 6) * 3600e3;
+  let t = Date.parse(iso) + 80*60e3 + 8*3600e3;               // 台灣時間「假 UTC」+80 分
+  const d = new Date(t);
+  let anchor = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 5, 30);
+  while (anchor > t) anchor -= period;
+  while (anchor + period <= t) anchor += period;
+  return anchor + 2.5*3600e3 - 8*3600e3;                       // 有效起點（真時間戳）
 };
 const qpfSpan = (m, base) => {
   const n = String(m.label || "").match(/^(\d+)[–-](\d+)\s*小時/);
@@ -638,8 +657,7 @@ function renderMaps() {
   }
   sel.disabled = false;
   state.qpf = Math.min(state.qpf || 0, Math.max(0, list.length - 1));
-  const base = qpfBase(list);
-  qpfOpts = qpfOptions(list, comps, i => qpfSpan(list[i], base));
+  qpfOpts = qpfOptions(list, comps, i => qpfSpan(list[i], qpfBase(list, qpfGroup(list[i]))));
   qpfCur = qpfOpts.findIndex(o => o.kind === "comp" ? (state.comp != null && o.ref === state.comp)
                                                     : (state.comp == null && o.ref === state.qpf));
   if (qpfCur < 0) qpfCur = 0;
@@ -673,7 +691,7 @@ function renderMaps() {
   const missing = Object.entries(byGroup)
     .filter(([g, idx]) => idx.length && qpfExpected[g] > idx.length)
     .map(([g, idx]) => `逐${g.replace("h", "")}小時另有 ${qpfExpected[g] - idx.length} 段無資料`);
-  cap.textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}選單上的時間為推算（預報起算 ${base == null ? "不明" : stamp(new Date(base).toISOString())}），有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
+  cap.textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}選單上的時間依各組發布時刻推算，有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
 }
 
 /* ---------- 天氣早報（只顯示今天的） ---------- */
@@ -682,7 +700,12 @@ async function renderMorning() {
   try { const r = await fetch(`data/morning.json?t=${Date.now()}`, {cache:"no-store"}); if (r.ok) m = await r.json(); } catch {}
   const ok = m && m.date === parts(new Date().toISOString()).day && /^morning-[0-9-]+\.jpg$/.test(m.file);
   $("morning").hidden = !ok;
-  if (ok) $("morning").innerHTML = `<a href="data/${m.file}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m.file}" alt="今日天氣早報"></a>`;
+  if (ok) {
+    const extra = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來四日展望圖"]]
+      .filter(([k]) => /^[a-z]+-[0-9-]+\.jpg$/.test(m[k] || ""))
+      .map(([k, alt]) => `<a href="data/${m[k]}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m[k]}" alt="${alt}"></a>`).join("");
+    $("morning").innerHTML = `<a href="data/${m.file}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m.file}" alt="今日天氣早報"></a>` + extra;
+  }
 }
 
 /* ---------- 分頁 ---------- */
