@@ -503,7 +503,7 @@ function renderHeadline() {
   const ok = ins?.ok && ins.data?.headline && ageMin(ins.fetched) <= 12*60;
   el.hidden = !ok;
   if (!ok) return;
-  const warn = ins.data.warning ? `<p class="warnline">⚠ ${esc(ins.data.warning)}</p>` : "";
+  const warn = ins.data.warning ? `<p class="warnline">⚠ ${esc(ins.data.warning).replace(/\n/g, "<br>")}</p>` : "";
   el.innerHTML = `<h2>今日重點</h2><p class="headline">${esc(ins.data.headline)}</p>${warn}` +
     `<p class="src">依中央氣象署預報自動判讀，抓取 ${stamp(ins.fetched)}；僅供參考。</p>`;
 }

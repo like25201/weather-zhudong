@@ -670,10 +670,15 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     has_outlook = insights.render_outlook(os.path.join(statedir, "outlook.jpg"), region_days, stamp,
                                           reasons if triggered else None)
     fc = load(os.path.join(outdir, "forecast.json"), {}) or {}
-    warning = ((fc.get("insights") or {}).get("data") or {}).get("warning")
+    ins_data = (fc.get("insights") or {}).get("data") or {}
+    warning = ins_data.get("warning")
+    warning_items = ins_data.get("warning_items") or []
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
+                      "warning_items": warning_items,
+                      "warning_sent_items": (state or {}).get("warning_sent_items") or [],
+                      "warning_sent": (state or {}).get("warning_sent"),
                       "sent": same_day and state.get("sent", False),
                       "regs": [{"name": r["name"], "lo": r["lo"], "hi": r["hi"]} for r in regs]})
     print("早報已產生", [(r["name"], r["lo"], r["hi"], r["pops"], r["count"], r["total"]) for r in regs])
@@ -771,14 +776,30 @@ def push(statedir, now, mode, env, sender=push_image):
         sent = sender(token, user, url, key)
     if not sent:
         return False
-    # 提前預警文字：同一則警告只推一次（以內容去重），失敗不影響早報已送出狀態。
-    warn = state.get("warning")
-    if warn and state.get("warning_sent") != warn:
-        try:
-            if notify.send(env, warn, str(uuid.uuid5(uuid.NAMESPACE_URL, "warn/" + warn))):
-                state = {**state, "warning_sent": warn}
-        except Exception:
-            pass
+    # 提前預警文字（修正包5 多筆並列）：逐筆去重，只推還沒推過的筆，
+    # 新增一筆不會把舊筆重推一次。無 items 的舊 state 沿用整則去重。
+    # 失敗不影響早報已送出狀態。
+    items = state.get("warning_items") or []
+    if items:
+        sent_items = state.get("warning_sent_items") or []
+        fresh = [it for it in items if it.get("text") not in sent_items]
+        if fresh:
+            warn = ("天氣提前預警：\n" + "\n".join("・" + it["text"] for it in fresh)
+                    + "\n資料：中央氣象署一週預報。")
+            try:
+                if notify.send(env, warn, str(uuid.uuid5(uuid.NAMESPACE_URL, "warn/" + warn))):
+                    state = {**state, "warning_sent_items":
+                             sent_items + [it["text"] for it in fresh]}
+            except Exception:
+                pass
+    else:
+        warn = state.get("warning")
+        if warn and state.get("warning_sent") != warn:
+            try:
+                if notify.send(env, warn, str(uuid.uuid5(uuid.NAMESPACE_URL, "warn/" + warn))):
+                    state = {**state, "warning_sent": warn}
+            except Exception:
+                pass
     dump(state_path, {**state, "sent": True})
     print("早報已推播")
     return True

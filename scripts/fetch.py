@@ -499,6 +499,7 @@ def town_insights(weekly):
     warn = insights.early_warning(days)
     return {"headline": insights.headline(regs, tomorrow),
             "warning": warn["text"] if warn else None,
+            "warning_items": warn["items"] if warn else [],
             "days": [{**d, "wx": d["wx"][:2]} for d in days[:7]]}
 
 

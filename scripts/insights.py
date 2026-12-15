@@ -176,11 +176,18 @@ def early_warning(days, today=None):
             hits.append((cur["date"], tags, advice))
     if not hits:
         return None
-    date, tags, advice = hits[0]
-    label = f"{int(date[5:7])}/{int(date[8:10])}"
-    return {"date": date,
-            "text": f"天氣提前預警：{label} 竹東一帶將有明顯變化（{'、'.join(tags)}），"
-                    f"請{'，'.join(advice)}。資料：中央氣象署一週預報。"}
+    # 修正包5（2026-12-16 Liu 拍板）：窗口內所有達門檻事件多筆並列，
+    # 不再只取最早一筆——舊版 12/17 低溫遮住 12/19 降雨機率 80%。
+    # 同一天的低溫/降溫/降雨已在上面合併成一筆，不重複列。
+    items = []
+    for date, tags, advice in hits:
+        label = f"{int(date[5:7])}/{int(date[8:10])}"
+        items.append({"date": date,
+                      "text": f"{label} 竹東一帶將有明顯變化（{'、'.join(tags)}），"
+                              f"請{'，'.join(advice)}。"})
+    lines = "\n".join("・" + it["text"] for it in items)
+    return {"date": items[0]["date"], "items": items,
+            "text": f"天氣提前預警：\n{lines}\n資料：中央氣象署一週預報。"}
 
 
 def _font(size, weight="Regular"):
