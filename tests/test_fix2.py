@@ -90,13 +90,13 @@ class HealthAlertRetry(unittest.TestCase):
             health_alert.notify.send = lambda env, text, key: sent.append(text) or False
             with tempfile.TemporaryDirectory() as td:
                 path = os.path.join(td, "alert-state.json")
-                health_alert.main([path, "fail"], env={})
+                health_alert.main([path, "fail"], env={"HEALTH_ALERT_PUSH": "1"})
                 state = json.load(open(path))
                 self.assertIsNone(state["alerted_at"])    # 送失敗不記節流
-                health_alert.main([path, "fail"], env={}) # 下一輪會再試
+                health_alert.main([path, "fail"], env={"HEALTH_ALERT_PUSH": "1"}) # 下一輪會再試
                 self.assertEqual(len(sent), 2)
                 health_alert.notify.send = lambda env, text, key: True
-                health_alert.main([path, "fail"], env={})
+                health_alert.main([path, "fail"], env={"HEALTH_ALERT_PUSH": "1"})
                 self.assertIsNotNone(json.load(open(path))["alerted_at"])  # 送成功才節流
         finally:
             health_alert.notify.send = orig

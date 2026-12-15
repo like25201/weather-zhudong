@@ -115,15 +115,13 @@ jobs:
         continue-on-error: true
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
-      - name: 抓取失敗/降級主動告警（2 小時節流，送成功才節流，失敗不擋部署流程）
+      - name: 抓取失敗/降級只記錄不推播（修正包4：告警擾民，Liu 指示只記錄，助理排程檢查複查）
         if: steps.fetch.outcome != 'success' || steps.fetch.outputs.degraded == 'true'
         run: python scripts/health_alert.py alert-state.json fail
         continue-on-error: true
         timeout-minutes: 2
         env:
-          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
-          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          HEALTH_ALERT_PUSH: "0"
           SITE_URL: https://like25201.github.io/weather-zhudong/
       - name: 抓取恢復記錄（重置告警節流）
         if: steps.fetch.outcome == 'success' && steps.fetch.outputs.degraded != 'true'
