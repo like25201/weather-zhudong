@@ -20,25 +20,31 @@ def _num(v):
 
 
 def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
-    """舒適度用詞：納入降雨機率、濕度與天氣現象（台灣體感）。
-
-    實測教訓（2026-12-14）：竹苗 18-21°、降雨機率 40%、濕度 87-90%
-    寫「涼爽舒適」不準，體感是濕涼。只看高溫會誤判，濕冷要先判。
+    """舒適度用詞（修正包6，Liu 2026-12-16/17 校準）：看清晨低溫+濕度+降雨，
+    不被白天高溫拉走。15-17°寫稍涼（17°左右台灣算涼/冷），濕+雨寫濕涼，
+    舒適要真的不冷不熱。12/17 竹苗 19-24°、濕度 88-90% 寫「舒適溫暖」被判太超過。
     """
     if hi is None:
         return "無資料"
     pop = pop or 0
     wet = pop >= 40 or (wx and "雨" in str(wx))
     damp = rh is not None and rh >= 80
-    if hi <= 20:
+    lo = hi if lo is None else lo
+    if lo <= 14 or hi <= 18:
         return "濕冷" if (wet or damp) else "偏冷"
-    if hi <= 23 and (wet or damp):
-        return "濕涼"
+    if lo <= 17:
+        if pop >= 60:
+            return "濕冷"
+        return "濕涼" if wet else "稍涼"
+    if lo <= 19 and (wet or damp):
+        return "濕涼" if wet else "稍涼"
     if pop >= 60:
         return "有雨濕涼" if hi <= 26 else "有雨偏悶"
     if hi >= 29:
         return "溫暖偏熱"
-    return "舒適溫暖" if hi >= 24 else "涼爽舒適"
+    if hi >= 24 and lo >= 20 and not damp:
+        return "舒適溫暖"
+    return "涼爽舒適" if not damp else "稍涼"
 
 
 def region_phrase(r):
@@ -48,7 +54,7 @@ def region_phrase(r):
                           r.get("rh"), " ".join(r.get("wx", [])))
 
 
-def headline(today, tomorrow=None, overview=""):
+def headline(today, tomorrow=None, overview="", scope="竹苗"):
     """一句話結論。today/tomorrow: 五區 regs（morning.regions 格式）。
 
     規則：概況文字含鋒面/東北季風就點名；竹苗與北桃降雨機率、溫度
@@ -69,11 +75,11 @@ def headline(today, tomorrow=None, overview=""):
     pop = max([p for p in home.get("pops", []) if p is not None], default=0)
     phrase = region_phrase(home)
     if pop >= 60:
-        parts.append(f"竹苗降雨機率最高 {pop}%，出門記得帶傘")
+        parts.append(f"{scope}降雨機率最高 {pop}%，出門記得帶傘")
     elif pop >= 40:
-        parts.append(f"竹苗有短暫雨機會（{pop}%），{phrase}")
+        parts.append(f"{scope}有短暫雨機會（{pop}%），{phrase}")
     else:
-        parts.append(f"竹苗{phrase}，{home['lo']}-{home['hi']}°")
+        parts.append(f"{scope}{phrase}，{home['lo']}-{home['hi']}°")
     if tomorrow:
         tby = {r["name"]: r for r in tomorrow}
         th = tby.get("竹、苗")
@@ -145,7 +151,7 @@ def outlook_trigger(days):
     return bool(reasons), reasons
 
 
-def early_warning(days, today=None):
+def early_warning(days, today=None, county_pops=None):
     """提前 2-3 天預警文字；無明顯事件回 None。
 
     事件：未來 1-3 天低溫 <=15°、單日高溫降 >=4°、降雨機率 >=60%
@@ -158,7 +164,12 @@ def early_warning(days, today=None):
     """
     if len(days) < 2:
         return None
-    base_pop = days[0].get("pop") or 0
+    # 修正包6：鄉鎮一週降雨機率只涵蓋約 3 天、之後為 None（如 12/20），
+    # 缺值時回退縣市（竹苗）降雨機率 county_pops={date: pop}，不漏帶傘提醒。
+    county_pops = county_pops or {}
+    def pop_of(d):
+        return d.get("pop") if d.get("pop") is not None else county_pops.get(d.get("date"))
+    base_pop = pop_of(days[0]) or 0
     hits = []
     for prev, cur in zip(days, days[1:4]):
         tags, advice = [], []
@@ -169,8 +180,9 @@ def early_warning(days, today=None):
             tags.append(f"高溫降約 {round(prev['hi'] - cur['hi'])}°")
             if "注意保暖" not in advice:
                 advice.append("留意降溫、適時添衣")
-        if cur.get("pop") is not None and cur["pop"] >= 60 and cur["pop"] - base_pop >= 30:
-            tags.append(f"降雨機率升至 {round(cur['pop'])}%")
+        cpop = pop_of(cur)
+        if cpop is not None and cpop >= 60 and cpop - base_pop >= 30:
+            tags.append(f"降雨機率升至 {round(cpop)}%")
             advice.append("出門記得帶傘")
         if tags:
             hits.append((cur["date"], tags, advice))

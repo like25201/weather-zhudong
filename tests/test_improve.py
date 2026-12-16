@@ -42,7 +42,7 @@ class TestComfort(unittest.TestCase):
         self.assertEqual(insights.comfort_phrase(21, 18, pop=40, rh=90, wx="短暫陣雨"), "濕涼")
 
     def test_dry_cool(self):
-        self.assertEqual(insights.comfort_phrase(21, 16, pop=10, rh=60, wx="晴"), "涼爽舒適")
+        self.assertEqual(insights.comfort_phrase(21, 16, pop=10, rh=60, wx="晴"), "稍涼")  # 修正包6：清晨16°寫稍涼
 
     def test_wet_cold(self):
         self.assertEqual(insights.comfort_phrase(19, 17, pop=70, rh=95), "濕冷")

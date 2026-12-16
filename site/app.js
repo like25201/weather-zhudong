@@ -505,7 +505,7 @@ function renderHeadline() {
   if (!ok) return;
   const warn = ins.data.warning ? `<p class="warnline">⚠ ${esc(ins.data.warning).replace(/\n/g, "<br>")}</p>` : "";
   el.innerHTML = `<h2>今日重點</h2><p class="headline">${esc(ins.data.headline)}</p>${warn}` +
-    `<p class="src">依中央氣象署預報自動判讀，抓取 ${stamp(ins.fetched)}；僅供參考。</p>`;
+    `<p class="src">溫度為竹東鄉鎮預報（早報圖為竹苗縣市平均，口徑不同）；依中央氣象署預報自動判讀，抓取 ${stamp(ins.fetched)}；僅供參考。</p>`;
 }
 
 /* ---------- 颱風 ---------- */

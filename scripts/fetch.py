@@ -481,7 +481,7 @@ def qpf_public_3h(outdir, get=download_meta, budget=60, clock=time.monotonic, no
                        now_fn or (lambda: datetime.now(timezone.utc)))
 
 
-def town_insights(weekly):
+def town_insights(weekly, hourly=None):
     """竹東一句話結論＋提前預警（規則式，insights.py）。估不到回空 dict，不擋部署。"""
     import insights
     days = insights.daily_series(weekly)
@@ -496,8 +496,15 @@ def town_insights(weekly):
     if len(days) > 1 and days[1]["hi"] is not None:
         tomorrow = [{"name": "竹、苗", "lo": round(days[1]["lo"] or 0), "hi": round(days[1]["hi"]),
                      "pops": [], "wx": days[1]["wx"]}]
-    warn = insights.early_warning(days)
-    return {"headline": insights.headline(regs, tomorrow),
+    # 鄉鎮一週降雨機率缺值日（如 12/20）先以鄉鎮 3 日逐 3 小時機率回退；
+    # 早報推播另以縣市（竹苗）機率回退（morning.build），兩處都不漏帶傘。
+    fallback = {}
+    for r in (hourly or {}).get("3小時降雨機率", []):
+        v = insights._num(r.get("ProbabilityOfPrecipitation"))
+        if v is not None and r.get("t"):
+            fallback[r["t"][:10]] = max(v, fallback.get(r["t"][:10], 0))
+    warn = insights.early_warning(days, county_pops=fallback)
+    return {"headline": insights.headline(regs, tomorrow, scope="竹東"),
             "warning": warn["text"] if warn else None,
             "warning_items": warn["items"] if warn else [],
             "days": [{**d, "wx": d["wx"][:2]} for d in days[:7]]}
@@ -566,7 +573,7 @@ def main(outdir="site/data", prevdir=None):
     # 一句話結論：直接用已抓到的一週預報算，不多打一次 API；失敗只少一張卡。
     weekly_sec = files["forecast.json"].get("weekly") or {}
     files["forecast.json"]["insights"] = (
-        section(lambda: town_insights(weekly_sec["data"])) if weekly_sec.get("ok")
+        section(lambda: town_insights(weekly_sec["data"], (files["forecast.json"].get("hourly") or {}).get("data"))) if weekly_sec.get("ok")
         else {"ok": False, "fetched": now(), "error": "一週預報失敗", "data": None})
     os.makedirs(outdir, exist_ok=True)
     ok = total = 0

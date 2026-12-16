@@ -363,14 +363,16 @@ def wrap(d, text, f, width, max_lines):
     return [l for l in lines if l]
 
 
-def fit_headline(d, text, max_width=1040):
+def fit_headline(d, text, max_width=1000):
     """結論行版面（修正包）：先自動縮字（25→17pt），還塞不下就折兩行。
     回傳 (字級, [行...])，保證每行寬度 <= max_width，長句不切字。
-    2026-12-15 實測：一句話結論＋雨勢摘要併一行 25pt 左右被切。"""
-    for size in range(25, 16, -1):
+    2026-12-15 實測被切；12/17 結論行又貼到圖邊（截於「雨勢：多」）：
+    舊上限 1040 只留左右各 20px，LINE 縮圖後像被切。改上限 1000
+    （左右各留 40px）、最小縮到 16pt，仍塞不下折兩行（render 已下移五區）。"""
+    for size in range(25, 15, -1):
         if d.textlength(text, font=font(size, "Bold")) <= max_width:
             return size, [text]
-    return 21, wrap(d, text, font(21, "Bold"), max_width, 99)
+    return 20, wrap(d, text, font(20, "Bold"), max_width, 99)
 
 
 def peak_label(h, base):
@@ -673,6 +675,17 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     ins_data = (fc.get("insights") or {}).get("data") or {}
     warning = ins_data.get("warning")
     warning_items = ins_data.get("warning_items") or []
+    # 修正包6：鄉鎮一週降雨機率缺值日（如 12/20 pop=None）回退縣市（竹苗）
+    # 降雨機率重算預警，12/20 這類日子也要提帶傘；重算失敗沿用原預警。
+    try:
+        county_pops = {d["date"]: d["pop"] for d in dict(region_days).get("竹、苗", [])
+                       if d.get("pop") is not None}
+        if fc_days and county_pops:
+            w2 = insights.early_warning(fc_days, county_pops=county_pops)
+            if w2:
+                warning, warning_items = w2["text"], w2["items"]
+    except Exception:
+        pass
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
