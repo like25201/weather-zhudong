@@ -96,6 +96,12 @@ def headline(home_days, today):
     return "天氣有變化", f"竹東低溫 {round(lo)}°"
 
 
+def column_note(prev_hi, cell):
+    """欄位型態標籤（以竹苗為準）。cell: (低, 高, 天氣詞)。"""
+    note = (["降溫"] if prev_hi is not None and prev_hi - cell[1] >= 4 else []) + (["有雨"] if "雨" in cell[2] else [])
+    return "、".join(note) or ("早晚冷" if cell[0] <= 15 else cell[2])
+
+
 def render_cold(path, data, home_days, today, stamp):
     """data: {縣市: {要素: [{t, ...}]}}（縣市一週預報）。成功回 True。"""
     try:
@@ -122,14 +128,7 @@ def render_cold(path, data, home_days, today, stamp):
                 f"{WEEK[col[0].weekday()]}{WEEK[col[1].weekday()]} {col[0].day}–{col[1].day}"
             d.rounded_rectangle([x, 246, x + 188, 312], 30, fill=BLUE)
             t(x + 94, 278, label, 36 if len(col) == 1 else 30, "#FFFFFF")
-            note = []
-            if prev_hi is not None and prev_hi - cell[1] >= 4:
-                note.append("降溫")
-            if "雨" in cell[2]:
-                note.append("有雨")
-            if not note:
-                note.append("早晚冷" if cell[0] <= 15 else cell[2])
-            t(x + 94, 340, "、".join(note), 28, SUB)
+            t(x + 94, 340, column_note(prev_hi, cell), 28, SUB)
             prev_hi = cell[1]
         y = 374
         for name, cells in rows:

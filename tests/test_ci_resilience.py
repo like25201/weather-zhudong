@@ -59,8 +59,15 @@ class DrawingTestGuards(unittest.TestCase):
         morning = read("tests/test_morning.py")
         self.assertIn('has_fonts("Regular", "Bold")', morning)
         cooldown = read("tests/test_cooldown.py")
-        for weight in ("Regular", "Bold", "Black", "Medium"):
+        for weight in ("Regular", "Bold", "Medium"):
             self.assertIn(f'"{weight}"', cooldown)
+
+    def test_no_black_weight_in_scripts(self):
+        # 正式環境只裝 fonts-noto-cjk，沒有 Black 字重
+        d = os.path.join(os.path.dirname(__file__), "..", "scripts")
+        for f in os.listdir(d):
+            if f.endswith(".py"):
+                self.assertNotIn('"Black"', read(f"scripts/{f}"), f)
 
 
 if __name__ == "__main__":

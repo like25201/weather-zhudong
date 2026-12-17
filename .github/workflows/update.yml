@@ -194,6 +194,28 @@ jobs:
         run: python scripts/towns.py publish site/data towns
         continue-on-error: true
         timeout-minutes: 1
+      # 首頁逐日雨區圖（Open-Meteo ICON＋氣象署溫度），6 小時更新一次；不推 LINE，失敗不擋部署
+      - uses: actions/cache/restore@v6
+        with:
+          path: raincache
+          key: raincache-${{ github.run_id }}
+          restore-keys: raincache-
+        continue-on-error: true
+        timeout-minutes: 2
+      - name: 逐日雨區圖
+        if: steps.fetch.outcome == 'success'
+        run: python scripts/rainmaps.py site/data raincache
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('raincache/meta.json') != ''
+        with:
+          path: raincache
+          key: raincache-${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 2
       # 觀測回看用的每小時快照
       - uses: actions/cache/restore@v6
         with:

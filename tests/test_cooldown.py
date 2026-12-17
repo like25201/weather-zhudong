@@ -93,9 +93,9 @@ class Cool(unittest.TestCase):
         except Exception:  # 半安裝的 Pillow 也算沒有
             self.skipTest("no pillow")
         # 字型也是環境依賴：#475 的教訓——測試步驟時字型未必已裝，
-        # 缺字型就跳過，不要硬失敗。render() 用到 Regular/Bold/Black/Medium
-        # 四種字重，任一缺失（例如 apt 裝到一半逾時）都要跳過，不能只查 Black。
-        missing = [w for w in ("Regular", "Bold", "Black", "Medium")
+        # 缺字型就跳過，不要硬失敗。render() 用到 Regular/Bold/Medium
+        # 三種字重（正式環境沒有 Black），任一缺失（例如 apt 裝到一半逾時）都要跳過。
+        missing = [w for w in ("Regular", "Bold", "Medium")
                    if not os.path.exists(
                        f"/usr/share/fonts/opentype/noto/NotoSansCJK-{w}.ttc")]
         if missing:

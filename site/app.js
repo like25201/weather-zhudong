@@ -745,17 +745,22 @@ function renderMaps() {
 
 /* ---------- 早報附圖（只顯示今天的） ---------- */
 async function renderMorning() {
-  let m = null;
-  try { const r = await fetch(`data/morning.json?t=${Date.now()}`, {cache:"no-store"}); if (r.ok) m = await r.json(); } catch {}
-  const ok = m && m.date === parts(new Date().toISOString()).day && /^morning-[0-9-]+\.jpg$/.test(m.file);
-  $("morning").hidden = !ok;
-  if (ok) {
-    const extra = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來七日展望圖"], ["warn-cold", "低溫特報表"]]
+  const get = async name => {
+    try { const r = await fetch(`data/${name}?t=${Date.now()}`, {cache:"no-store"}); return r.ok ? await r.json() : null; } catch { return null; }
+  };
+  const [m, rd] = await Promise.all([get("morning.json"), get("raindays.json")]);
+  const today = parts(new Date().toISOString()).day;
+  const pic = (file, alt) => `<a href="data/${file}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${file}" alt="${alt}"></a>`;
+  let html = "";
+  if (m && m.date === today && /^morning-[0-9-]+\.jpg$/.test(m.file))   // 早報主圖只走 LINE，網頁不放
+    html = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來七日展望圖"], ["warn-cold", "低溫特報表"]]
       .filter(([k]) => /^[a-z]+(-[a-z]+)?-[0-9]{8}\.jpg$/.test(m[k] || ""))
-      .map(([k, alt]) => `<a href="data/${m[k]}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m[k]}" alt="${alt}"></a>`).join("");
-    $("morning").innerHTML = extra && "<h2>天氣圖表</h2>" + extra;      // 早報主圖只走 LINE 推送，網頁不放（檔案仍要發布給 LINE 抓）
-    $("morning").hidden = !extra;
-  }
+      .map(([k, alt]) => pic(m[k], alt)).join("");
+  if (rd && rd.date === today && rd.file === "raindays.jpg")
+    html += pic(`raindays.jpg?t=${Date.parse(rd.made)}`, "逐日雨區分布圖（模式預報、非氣象署定量圖）") +
+      `<p class="src">雨區為模式預報、非氣象署定量圖。<a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>），本站依格點內插上色。</p>`;
+  $("morning").innerHTML = html && "<h2>天氣圖表</h2>" + html;
+  $("morning").hidden = !html;
 }
 
 /* ---------- 分頁 ---------- */

@@ -70,7 +70,7 @@ def render(path, res, note, now):
     img.paste(tile(1000, 230, BLUE, TEAL), (40, 40), mask)
 
     # 標題卡
-    d.text((80, 78), "明天轉涼" if res["triggered"] else "明天預報", font=f(76, "Black"), fill="#FFFFFF")
+    d.text((80, 78), "明天轉涼" if res["triggered"] else "明天預報", font=f(76, "Bold"), fill="#FFFFFF")
     if res["rain"]:
         d.rounded_rectangle([412, 100, 572, 154], 27, fill="#FFFFFF")
         d.text((492, 127), "有雨帶傘", font=f(30, "Bold"), fill=BLUE, anchor="mm")
