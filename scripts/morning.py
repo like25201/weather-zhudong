@@ -292,6 +292,20 @@ def surface_annotations(overview):
     return [k for k in SURFACE_KEYWORDS if k in overview]
 
 
+NOTE_KEYWORDS = ("冷氣團", "冷高壓")
+
+
+def surface_note(overview):
+    """規則式判讀句（非人工）：只依預報綜合描述出現的關鍵詞組句，不推測冷高壓、鋒面的實際位置。
+    都沒有關鍵詞回 None。"""
+    if not overview:
+        return None
+    found = [k for k in SURFACE_KEYWORDS + NOTE_KEYWORDS if k in overview]
+    if not found:
+        return None
+    return f"規則判讀，非人工：預報提及{'、'.join(found)}（箭頭為示意）"
+
+
 def annotate_surface(d, overview):
     """在左上地面圖區畫關鍵詞標註：東北季風＝右上往台灣的箭頭＋文字；鋒面＝左上斜線＋三角＋文字。
     含關鍵詞才畫，否則留白。回傳畫了幾個標註。"""
@@ -415,6 +429,11 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
                 d.text((cx, cy + 38), "台灣", font=font(30, "Bold"), fill="#2F5E8E", anchor="mm")
             if path_ == surface and overview:
                 annotate_surface(d, overview)   # P1-3：含「東北季風／鋒面」才畫標註，否則留白
+                rule_note = surface_note(overview)
+                if rule_note:                    # 規則判讀句：白底、地面圖底部，標明非人工
+                    ny = 84 + SURF_H - 22
+                    d.rectangle([0, ny - 20, SW, ny + 20], fill="#FFFFFF")
+                    d.text((SW // 2, ny), rule_note, font=font(18, "Bold"), fill="#45494D", anchor="mm")
         else:
             d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
         pill(d, *at, label)

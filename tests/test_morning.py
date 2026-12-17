@@ -164,6 +164,17 @@ class Morning(unittest.TestCase):
         self.assertEqual(morning.annotate_surface(d, "鋒面南下，東北季風增強。"), 2)
         self.assertEqual(morning.annotate_surface(d, "晴時多雲。"), 0)
 
+    def test_surface_note_rule_based(self):
+        self.assertIsNone(morning.surface_note("晴時多雲。"))
+        n = morning.surface_note("大陸冷高壓南下，東北季風增強。")
+        self.assertIn("規則判讀，非人工", n)
+        for k in ("東北季風", "冷高壓"):
+            self.assertIn(k, n)
+        self.assertNotIn("位於", n)          # 不編造位置
+        if has_fonts("Regular", "Bold"):
+            n = morning.surface_note("東北季風、鋒面、冷氣團、冷高壓")
+            self.assertLessEqual(morning.font(18, "Bold").getlength(n), morning.SW - 20)   # 最長情況也放得進地面圖寬
+
     # ---- P1-4：早報圖尺寸、頁腳與 LINE 預覽 ----
     def test_real_render_p1_size_and_summary(self):
         if not has_fonts("Regular", "Bold"):   # render() 兩種字重都用
