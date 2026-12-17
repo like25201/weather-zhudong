@@ -610,7 +610,26 @@ def rain_map(outdir, now):
     return os.path.join(outdir, m["file"]), issued, fresh
 
 
-def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_chart, draw=render):
+# 縣市一週預報抓不到時的備援：鄉鎮預報檔裡各縣市的代表鄉鎮
+SEATS = {"臺北市": "中正區", "新北市": "板橋區", "桃園市": "桃園區", "新竹市": "東區", "新竹縣": "竹北市", "苗栗縣": "苗栗市",
+         "臺中市": "西屯區", "彰化縣": "彰化市", "南投縣": "南投市", "雲林縣": "斗六市", "嘉義市": "西區", "嘉義縣": "太保市",
+         "澎湖縣": "馬公市", "臺南市": "中西區", "高雄市": "苓雅區", "屏東縣": "屏東市", "基隆市": "仁愛區", "宜蘭縣": "宜蘭市",
+         "花蓮縣": "花蓮市", "臺東縣": "臺東市", "金門縣": "金城鎮", "連江縣": "南竿鄉"}
+
+
+def seat_weekly(outdir, now):
+    """{縣市: 代表鄉鎮一週要素}；超過 12 小時的舊檔不用。"""
+    towns, out = os.path.join(outdir, "towns"), {}
+    for c in load(os.path.join(towns, "index.json"), []) or []:
+        d = load(os.path.join(towns, c.get("file") or ""), {}) or {}
+        name = (c.get("county") or "").replace("台", "臺")
+        town = (d.get("towns") or {}).get(SEATS.get(name))
+        if town and d.get("fetched") and now - datetime.fromisoformat(d["fetched"]) <= timedelta(hours=12):
+            out[name] = town["weekly"]
+    return out
+
+
+def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_chart, draw=render, get_week=None):
     state_path = os.path.join(statedir, "state.json")
     state = load(state_path)
     if not need(state, now, mode, statedir):
@@ -687,12 +706,21 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 warning, warning_items = w2["text"], w2["items"]
     except Exception:
         pass
-    # 修正包8/9：達提前預警門檻才產預警圖（曲線），平常不產、不推。
+    # 達提前預警門檻才產低溫特報表，平常不產、不推；出不了圖時預警文字照推。
     warn_charts = []
     if warning_items:
-        dst = lambda kind: os.path.join(statedir, kind + ".jpg")
-        if warning_charts.render_curve(dst("warn-curve"), fc_days, region_days, stamp):
-            warn_charts.append("warn-curve")
+        dst = os.path.join(statedir, "warn-cold.jpg")
+        sources = (("縣市預報", lambda: counties((get_week or (lambda: fetch.get("F-D0047-091", key)))())),
+                   ("各縣市代表鄉鎮", lambda: seat_weekly(outdir, now)))
+        for source, load_week in sources:
+            try:
+                if warning_charts.render_cold(dst, load_week(), fc_days, now.date(),
+                                              stamp if source == "縣市預報" else f"{stamp}（取{source}）"):
+                    warn_charts.append("warn-cold")
+                    print("低溫特報表資料：", source)
+                    break
+            except Exception as e:
+                print("低溫特報表資料讀不到：", source, type(e).__name__)
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "warn_charts": warn_charts,
                       "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
@@ -746,7 +774,7 @@ def publish(outdir, statedir, now):
             shutil.copyfile(os.path.join(hist, f), os.path.join(outdir, f))
     extra_files = {}
     made = state.get("warn_charts") or []
-    for key in ("distribution", "outlook", "warn-curve"):
+    for key in ("distribution", "outlook", "warn-cold"):
         src = os.path.join(statedir, key + ".jpg")
         wanted = key in made if key.startswith("warn-") else state.get(key)
         if wanted and os.path.exists(src):

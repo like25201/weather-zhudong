@@ -1,32 +1,52 @@
+"""低溫特報表：欄位彙整、標題、缺資料不出圖。"""
 import os, sys, tempfile, unittest
+from datetime import date, timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import warning_charts as wc
 
+TODAY = date(2026, 12, 17)
+NAMES = [n for _, ns in wc.REGIONS for n in ns]
 HOME = [{"date": f"2026-12-{17+i}", "lo": lo, "hi": hi, "pop": pop}
-        for i, (lo, hi, pop) in enumerate([(18,24,30),(18,26,20),(13,23,90),
-                                           (10,14,90),(10,15,None),(11,21,None),(13,25,None)])]
-RD = [(name, [{"date": HOME[i]["date"], "lo": 15, "hi": 22, "pop": 70} for i in range(4)]
-       + [{"date": HOME[i]["date"], "lo": None, "hi": None, "pop": None} for i in range(4,7)])
-      for name in ("北、桃","竹、苗","中～屏","基、宜","花、東")]
+        for i, (lo, hi, pop) in enumerate([(18,24,30),(18,26,20),(13,23,90),(10,14,None),(10,15,None),(11,21,None)])]
 
-class TestFix8(unittest.TestCase):
-    def test_render_curve(self):
+
+def county(lo=12, hi=20, wx="陰短暫雨"):
+    el = {"最低溫度": [], "最高溫度": [], "天氣現象": []}
+    for i in range(7):
+        for h in ("06", "18"):
+            t = f"{TODAY + timedelta(days=i)}T{h}:00:00+08:00"
+            el["最低溫度"].append({"t": t, "MinTemperature": str(lo)})
+            el["最高溫度"].append({"t": t, "MaxTemperature": str(hi)})
+            el["天氣現象"].append({"t": t, "Weather": wx})
+    return el
+
+
+class TestColdChart(unittest.TestCase):
+    def test_cell_and_missing(self):
+        data = {n: county() for n in NAMES}
+        self.assertEqual(wc.region_cell(data, ["新竹市", "新竹縣"], ["2026-12-20"]), (12, 20, "有雨"))
+        data["新竹縣"] = county(wx="晴時多雲")
+        self.assertEqual(wc.region_cell(data, ["新竹縣"], ["2026-12-20"])[2], "晴")
+        del data["新竹市"]
+        self.assertIsNone(wc.region_cell(data, ["新竹市", "新竹縣"], ["2026-12-20"]))
+
+    def test_headline(self):
+        self.assertEqual(wc.headline(HOME, TODAY), ("週日起轉冷", "竹東低溫 10°（12/20、21）"))
+        self.assertIsNone(wc.headline([], TODAY))
+
+    def test_render(self):
         try:
-            import PIL  # noqa
-        except ImportError:
-            self.skipTest("缺 Pillow")
+            wc._font(20)
+        except Exception:
+            self.skipTest("缺 Pillow 或字型")
+        data = {n: county() for n in NAMES}
         with tempfile.TemporaryDirectory() as td:
-            a = os.path.join(td, "c.jpg")
-            self.assertTrue(wc.render_curve(a, HOME, RD, "12/17 產圖"))
-            self.assertGreater(os.path.getsize(a), 10000)
+            p = os.path.join(td, "c.jpg")
+            self.assertTrue(wc.render_cold(p, data, HOME, TODAY, "測試"))
+            self.assertGreater(os.path.getsize(p), 10000)
+            del data["金門縣"]
+            self.assertFalse(wc.render_cold(p, data, HOME, TODAY, "測試"))
 
-    def test_render_short_data_fails_soft(self):
-        self.assertFalse(wc.render_curve("/tmp/x.jpg", HOME[:2], RD, "s"))
-
-    def test_series_aligns_by_date(self):
-        shifted = [(n, [{"date": f"2026-12-{d}", "lo": d, "hi": d + 5, "pop": 0}
-                        for d in range(18, 22)]) for n, _ in RD]
-        self.assertEqual(wc._series(shifted, HOME)[0][2][1], (18, 23))
 
 if __name__ == "__main__":
     unittest.main()
