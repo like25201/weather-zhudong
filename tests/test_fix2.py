@@ -31,8 +31,8 @@ class HeadlineFit(unittest.TestCase):
     def test_20261215_real_headline(self):
         # 12/15 實測被切的那一行
         size, lines = self.check("東北季風影響；竹苗濕涼，16-21°；明天回暖，高溫升約 4°。今日最大雨量約 2mm（東北部）・雨勢：微")
-        self.assertEqual(len(lines), 1)
-        self.assertLess(size, 25)                        # 自動縮字
+        self.assertGreaterEqual(size, 22)                # 字不縮到手機看不清
+        self.assertLessEqual(len(lines), 2)
 
     def test_short_and_very_long(self):
         self.assertEqual(self.check("竹苗濕涼，16-21°"), (25, ["竹苗濕涼，16-21°"]))

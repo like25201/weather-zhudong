@@ -139,7 +139,7 @@ class Morning(unittest.TestCase):
         self.assertEqual(est["mm"], 50)
         self.assertEqual(est["level"], "強")
         self.assertEqual(est["region"], "北部")
-        self.assertEqual(morning.rain_summary_text(est), "今日最大雨量約 50mm（北部）・雨勢：強")
+        self.assertEqual(morning.rain_summary_text(est), "今日累積雨量最大約 50mm（主要降雨區：北部）・雨勢：強")
         # 全白圖：沒有雨色 → None；不存在的檔 → None（不報錯）。
         q = os.path.join(self.out, "blank.png")
         Image.new("RGB", (400, 500), "#FFFFFF").save(q, "PNG")

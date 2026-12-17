@@ -67,8 +67,17 @@ class HeadlineMargin(unittest.TestCase):
         d = ImageDraw.Draw(Image.new("RGB", (1080, 10)))
         size, lines = morning.fit_headline(d, text)
         self.assertEqual("".join(lines), text)
+        self.assertGreaterEqual(size, 22)
         for ln in lines:
             self.assertLessEqual(d.textlength(ln, font=morning.font(size, "Bold")), 1000)
+
+    def test_1218_line_two_lines_not_tiny(self):
+        text = "東北季風影響；竹苗稍涼，19-25°。今日累積雨量最大約 40mm（主要降雨區：東北部）・雨勢：多"
+        d = ImageDraw.Draw(Image.new("RGB", (1080, 10)))
+        size, lines = morning.fit_headline(d, text)
+        self.assertEqual("".join(lines), text)
+        self.assertGreaterEqual(size, 22)          # 舊版縮到約 17pt
+        self.assertLessEqual(len(lines), 2)
 
     def test_very_long_wraps_not_truncates(self):
         text = ("鋒面通過後東北季風明顯增強，北部及東半部整天濕涼有雨，沿海空曠地區留意強陣風，"

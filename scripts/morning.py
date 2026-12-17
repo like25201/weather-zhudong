@@ -274,11 +274,11 @@ def rain_max_from_image(path):
 
 
 def rain_summary_text(est):
-    """est: rain_max_from_image() 的回傳。→「今日最大雨量約 30mm（北部）・雨勢：中」，est 為 None 回 None。"""
+    """est: rain_max_from_image() 的回傳。→「今日累積雨量最大約 30mm（主要降雨區：北部）・雨勢：中」，est 為 None 回 None。"""
     if not est:
         return None
     level = f"・雨勢：{est['level']}" if est.get("level") else ""
-    return f"今日最大雨量約 {est['mm']:g}mm（{est['region']}）{level}"
+    return f"今日累積雨量最大約 {est['mm']:g}mm（主要降雨區：{est['region']}）{level}"
 
 
 # P1-3：概況關鍵詞標註（半自動）。預報綜合描述含關鍵詞才畫，否則留白，不硬畫。
@@ -366,14 +366,21 @@ def wrap(d, text, f, width, max_lines):
 
 
 def fit_headline(d, text, max_width=1000):
-    """結論行版面（修正包）：先自動縮字（25→17pt），還塞不下就折兩行。
-    回傳 (字級, [行...])，保證每行寬度 <= max_width，長句不切字。
-    2026-12-15 實測被切；12/17 結論行又貼到圖邊（截於「雨勢：多」）：
-    舊上限 1040 只留左右各 20px，LINE 縮圖後像被切。改上限 1000
-    （左右各留 40px）、最小縮到 16pt，仍塞不下折兩行（render 已下移五區）。"""
-    for size in range(25, 15, -1):
+    """結論行版面：字級不低於 22pt。一行放得下（22–25pt）就一行；否則優先在「。」斷成兩行
+    （結論一行、雨勢摘要一行），再不行依寬度折行，最多縮到 20pt，不切字。
+    資料本身沒被切：12/17、12/18 的句子完整，只是舊版為了塞一行縮到約 17pt，手機上像被截斷。
+    回傳 (字級, [行...])，每行寬度 <= max_width（左右各留 40px）。"""
+    for size in range(25, 21, -1):
         if d.textlength(text, font=font(size, "Bold")) <= max_width:
             return size, [text]
+    parts = [p for p in re.split(r"(?<=。)", text) if p]
+    for size in (24, 22):
+        f = font(size, "Bold")
+        if len(parts) >= 2 and len(parts) <= 3 and all(d.textlength(p, font=f) <= max_width for p in parts):
+            return size, parts
+        lines = wrap(d, text, f, max_width, 99)
+        if len(lines) <= 2:
+            return size, lines
     return 20, wrap(d, text, font(20, "Bold"), max_width, 99)
 
 
@@ -399,7 +406,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
     d.rectangle([0, 84, SW, 694 + UP], fill="#D5D9DC")
     d.rectangle([SW + 2, 84, 1080, 694 + UP], fill="#FFFFFF")
     for path_, box, args, label, at in ((surface, (0, 84, SW, 84 + SURF_H), (SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP, stylize_surface), "地面天氣圖", (14, 98)),
-                                        (rainmap, (SW + 4, 168, 1076, 690 + UP), (RAIN_RATIO, RAIN_CROP, None, clean_rain), "今日雨量預報", (SW + 24, 98))):
+                                        (rainmap, (SW + 4, 168, 1076, 690 + UP), (RAIN_RATIO, RAIN_CROP, None, clean_rain), "今日累積雨量", (SW + 24, 98))):
         if path_:
             fit(img, path_, box, *args)
             if path_ == surface and abs(_ratio(path_) - SURFACE_RATIO) < 0.06:      # 柔和底圖上台灣不好認，標一下位置
@@ -411,6 +418,10 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
         else:
             d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
         pill(d, *at, label)
+        if path_ == rainmap and path_:
+            m = re.search(r"主要降雨區：([^）]+)", rain_summary or "")
+            if m:      # 標明雨量圖的主要降雨區（圖色估計）
+                d.text((SW + 24, 164), f"主要降雨區：{m.group(1)}", font=font(24, "Bold"), fill="#1747A6", anchor="lm")
         if path_ == rainmap and path_ and abs(_ratio(path_) - RAIN_RATIO) < 0.06:
             # P1-2：五級圖例（微／少／中／多／強＋mm 範圍），畫在原圖右側已蓋白的空白處；
             # 不改原圖填色。舊的 16 色細色階 legend() 保留作函式備用，不再畫上圖。
@@ -429,6 +440,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
             d.text((16, top), line, font=font(28), fill=INK2)
             top += 38
     w = 1080 / 5
+    d.text((20, 960 + UP + shift), "▼ 降雨機率（%，非雨量）", font=font(22, "Bold"), fill=HEAD, anchor="lm")
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
         d.text((x, 762 + UP + shift), r["name"], font=font(52), fill=INK2, anchor="mm")
@@ -465,7 +477,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
         d.text((x, 1218 + UP + shift), temp, font=font(42), fill=INK2, anchor="mm")
     d.line([20, 1252 + UP + shift, 1060, 1252 + UP + shift], fill="#B9BEC2", width=2)
     # P1-4：頁腳 20pt → 24pt，超過一行就折成兩行（寬 1040px、最多 3 行）。
-    footer = f"降雨機率%・各區為縣市平均・資料：中央氣象署・{note}"
+    footer = f"長條為各時段降雨機率（%，非雨量）・各區為縣市平均・資料：中央氣象署・{note}"
     top = 1276 + UP + shift
     for line in wrap(d, footer, font(24), 1040, 3):
         d.text((540, top), line, font=font(24), fill=GRAY, anchor="mm")
