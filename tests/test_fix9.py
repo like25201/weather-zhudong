@@ -1,4 +1,4 @@
-"""修正包9：分段雨量地圖（近期版、逐日版）。"""
+"""修正包9：分段雨量地圖（近期版）。"""
 import os, sys, tempfile, unittest
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -36,7 +36,7 @@ class TestMaps(unittest.TestCase):
     def test_render_and_no_maps(self):
         with tempfile.TemporaryDirectory() as td:
             m = maps(td)
-            for fn in (mc.render_near, mc.render_daily):
+            for fn in (mc.render_near,):
                 p = os.path.join(td, fn.__name__ + ".jpg")
                 self.assertTrue(fn(p, m, td, DAYS, NOW, "測試"))
                 self.assertGreater(os.path.getsize(p), 10000)

@@ -702,7 +702,7 @@ async function renderMorning() {
   const ok = m && m.date === parts(new Date().toISOString()).day && /^morning-[0-9-]+\.jpg$/.test(m.file);
   $("morning").hidden = !ok;
   if (ok) {
-    const extra = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來七日展望圖"], ["warn-curve", "預警曲線圖"], ["warn-near", "近期分段雨量圖"], ["warn-days", "逐日天氣雨量圖"]]
+    const extra = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來七日展望圖"], ["warn-curve", "預警曲線圖"], ["warn-near", "近期分段雨量圖"]]
       .filter(([k]) => /^[a-z]+(-[a-z]+)?-[0-9]{8}\.jpg$/.test(m[k] || ""))
       .map(([k, alt]) => `<a href="data/${m[k]}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m[k]}" alt="${alt}"></a>`).join("");
     $("morning").innerHTML = `<a href="data/${m.file}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m.file}" alt="今日天氣早報"></a>` + extra;

@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""分段雨量地圖：近期版（逐 12 小時）與逐日版。版式見 STANDARD.md。
+"""分段雨量地圖：近期版（逐 12 小時）。版式見 STANDARD.md。
 
 地圖只用氣象署定量降水預報原圖（逐 12 小時），不自繪、不相加推算單日總量。
 有效時段沿用 composite.forecast_base 推算；沒有圖或沒有數值就明標。
 """
 import os
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 
 import composite
 
 BG, CARD, INK, SUB, LINE = "#F2F5FB", "#FFFFFF", "#142038", "#55627D", "#D9E1EF"
 BLUE, TEAL, RED, SEL = "#1747A6", "#0891B2", "#C62828", "#E3ECFB"
-WEEK = "一二三四五六日"
 RATIO, CROP = 0.83, (0.295, 0.12, 0.90, 0.955)      # 同 morning.RAIN_CROP
 BLANK = [(0.0, 0.11, 0.41, 0.45), (0.835, 0.45, 1.0, 0.945), (0.74, 0.935, 1.0, 0.975)]
 SCALE = [("#C1C1C1", "0.5"), ("#99FFFF", "1"), ("#00CCFF", "2"), ("#0099FF", "5"), ("#0066FF", "10"),
@@ -122,53 +121,4 @@ def render_near(path, maps, outdir, days, now, stamp):
         return True
     except Exception as e:
         print("近期雨量圖失敗", type(e).__name__)
-        return False
-
-
-def render_daily(path, maps, outdir, days, now, stamp):
-    """逐日版：今天起五天，一天一張卡；有原圖的日子放白天／晚上兩張。"""
-    try:
-        today = now.date().isoformat()
-        days = [x for x in days if x["date"] >= today][:5]
-        items = slots(maps, outdir, now)
-        if not days or not items:
-            return False
-        by = {}
-        for start, src in items:
-            by.setdefault(start.date().isoformat(), {})[_period(start)[0]] = src
-        heights = [670 if x["date"] in by else 190 for x in days]
-        img, d, t = _canvas(164 + sum(heights) + 18 * len(days) + 175)
-        t(32, 24, "逐日天氣・竹東", 60)
-        t(32, 108, f"{int(days[0]['date'][5:7])}/{int(days[0]['date'][8:])} 起 {len(days)} 天", 32, SUB)
-        y = 164
-        for day, h in zip(days, heights):
-            dt = date.fromisoformat(day["date"])
-            temp, pop = _values(day)
-            d.rounded_rectangle([24, y, 1056, y + h], 24, fill=CARD, outline=LINE, width=2)
-            d.rounded_rectangle([44, y + 22, 236, y + 168], 20, fill=SEL)
-            t(140, y + 70, f"{dt:%m/%d}", 50, BLUE, "mm")
-            t(140, y + 132, "週" + WEEK[dt.weekday()], 34, SUB, "mm")
-            t(266, y + 68, temp, 64, INK, "lm")
-            t(1030, y + 68, "雨 –" if pop is None else f"雨 {round(pop)}%", 54,
-              RED if (pop or 0) >= 60 else SUB, "rm")
-            wx = day.get("wx") or []
-            t(266, y + 136, (wx[0] if wx else "天氣無資料")[:14], 36, INK, "lm")
-            if day["date"] not in by:
-                t(1030, y + 136, "無雨量圖" if pop is not None else "無雨量圖、無降雨機率", 28, SUB, "rm")
-            else:
-                for k, (name, label) in enumerate((("白天", "白天 08–20 時"), ("晚上", "晚上 20 時–隔天 08 時"))):
-                    cx = 290 + k * 500
-                    t(cx, y + 200, label, 30, TEAL, "mm")
-                    src = by[day["date"]].get(name)
-                    if src:
-                        m = _map(src, 255)
-                        img.paste(m, (cx - m.width // 2, y + 228))
-                    else:
-                        t(cx, y + 440, "無雨量圖", 30, SUB, "mm")
-            y += h + 18
-        _legend(d, t, y, stamp)
-        img.save(path, "JPEG", quality=90)
-        return True
-    except Exception as e:
-        print("逐日雨量圖失敗", type(e).__name__)
         return False
