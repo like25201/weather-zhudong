@@ -62,24 +62,15 @@ class FrontendP1(unittest.TestCase):
     """P4 前端靜態回歸檢查：降雨預報改用下拉選單，不再有四排 chips 按鈕；
     P1-5 的誠實 id 要求不變（不再用寫死字串假裝 id 是回傳值）。"""
 
-    def test_rain_dropdown_replaces_chips(self):
+    def test_rain_page_uses_slots(self):
         src = open(APP, encoding="utf-8").read()
-        self.assertIn("qsel", src)
-        self.assertIn("optgroup", src)
-        self.assertIn("qpfStep", src)
-        self.assertIn("composites", src)
-        self.assertIn("併圖版", src)
-        self.assertNotIn('chips("qchips"', src)
-        self.assertNotIn("qchipsComp", src)
+        self.assertIn("qpfSlots", src)
         self.assertNotIn('sec.id || "F-D0047-009"', src)
         self.assertNotIn('sec.id || "F-D0047-011"', src)
         html = open(os.path.join(os.path.dirname(__file__), "..", "site", "index.html"), encoding="utf-8").read()
-        self.assertIn('id="qsel"', html)
-        self.assertIn('id="rain"', html)
+        self.assertIn('id="qslots"', html)
         self.assertIn('data-tab="rain"', html)
-        self.assertIn("想看什麼時候下雨，選那個時段", html)
-        self.assertNotIn('id="qchips"', html)
-        self.assertNotIn('id="qchipsComp"', html)
+        self.assertNotIn('id="qsel"', html)
 
 
 if __name__ == "__main__":

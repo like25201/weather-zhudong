@@ -8,7 +8,6 @@ from datetime import datetime, time as clock, timedelta
 
 import fetch
 import insights
-import map_charts
 import notify
 import warning_charts
 
@@ -688,15 +687,12 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 warning, warning_items = w2["text"], w2["items"]
     except Exception:
         pass
-    # 修正包8/9：達提前預警門檻才產預警圖（曲線、近期雨量），平常不產、不推。
+    # 修正包8/9：達提前預警門檻才產預警圖（曲線），平常不產、不推。
     warn_charts = []
     if warning_items:
-        maps = ((load(os.path.join(outdir, "typhoon.json"), {}) or {}).get("maps") or {}).get("data") or []
         dst = lambda kind: os.path.join(statedir, kind + ".jpg")
         if warning_charts.render_curve(dst("warn-curve"), fc_days, region_days, stamp):
             warn_charts.append("warn-curve")
-        if map_charts.render_near(dst("warn-near"), maps, outdir, fc_days, now, stamp):
-            warn_charts.append("warn-near")
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "warn_charts": warn_charts,
                       "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
@@ -750,7 +746,7 @@ def publish(outdir, statedir, now):
             shutil.copyfile(os.path.join(hist, f), os.path.join(outdir, f))
     extra_files = {}
     made = state.get("warn_charts") or []
-    for key in ("distribution", "outlook", "warn-curve", "warn-near"):
+    for key in ("distribution", "outlook", "warn-curve"):
         src = os.path.join(statedir, key + ".jpg")
         wanted = key in made if key.startswith("warn-") else state.get(key)
         if wanted and os.path.exists(src):
@@ -821,6 +817,8 @@ def push(statedir, now, mode, env, sender=push_image):
         if fresh:
             warn = ("天氣提前預警：\n" + "\n".join("・" + it["text"] for it in fresh)
                     + "\n資料：中央氣象署一週預報。")
+            if env.get("SITE_URL", "").strip():
+                warn += "\n降雨預報：" + env["SITE_URL"].strip().rstrip("/") + "/#rain"
             try:
                 if notify.send(env, warn, str(uuid.uuid5(uuid.NAMESPACE_URL, "warn/" + warn))):
                     state = {**state, "warning_sent_items":

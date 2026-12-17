@@ -41,14 +41,12 @@ class FrontendP2(unittest.TestCase):
         self.assertIn('id="nowcast-src"', html)
         self.assertIn("0–1 小時 / 0–3 小時", html)
 
-    def test_rain_dropdown_has_3h_group(self):
-        # P4：3h 不再是獨立一排 chips，而是下拉選單裡的「逐 3 小時」分組。
+    def test_rain_page_keeps_3h_group(self):
         src = open(APP, encoding="utf-8").read()
         self.assertIn('"3h": 4', src)
         self.assertIn("逐 3 小時", src)
         html = open(HTML, encoding="utf-8").read()
-        self.assertIn('id="qsel"', html)
-        self.assertNotIn('id="qchips3"', html)
+        self.assertIn('id="qgroups"', html)
 
     def test_ncdr_card(self):
         html = open(HTML, encoding="utf-8").read()

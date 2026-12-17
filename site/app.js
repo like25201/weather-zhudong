@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const NA = "無資料";
 const HOME = [24.736, 121.090];
-const state = {obs:null, fc:null, rain:null, ty:null, acc:null, nc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind", hist:[], snap:null, loc:null, towns:[], comp:null};
+const state = {obs:null, fc:null, rain:null, ty:null, acc:null, nc:null, rmode:"past", frame:0, hour:"temp", el:"temp", range:"today", wind:"wind", hist:[], snap:null, loc:null, towns:[], qpfStart:null, qpfGroup:null};
 try {                       // 儲存空間不可用就維持竹東
   const v = JSON.parse(localStorage.getItem("loc"));
   if (v && v.county && v.town && /^c\d\d\.json$/.test(v.file) && isFinite(v.lat) && isFinite(v.lon)) state.loc = v;
@@ -560,10 +560,6 @@ const qpfGroup = m => {
   return span === 3 ? "3h" : span === 6 ? "6h" : "12h";
 };
 const qpfExpected = { "12h": 4, "6h": 8, "3h": 4 };
-/* ---------- 降雨預報圖（含 P1-1 併圖版） ---------- */
-/* 併圖存在 typhoon.json 的 composites.data（fetch.py main 在 qpf_maps() 後產生，
-   有 12h 四張才產 composite-12h.png；6h 缺圖就跳過，該組不會出現在清單裡）。
-   舊資料沒有 composites 欄位時，併圖列自動隱藏，單張邏輯不變。 */
 /* 有效起點推算（與 scripts/composite.py forecast_base 同邏輯，改一邊要改另一邊）：
    6h 圖發布 05:30/11:30/17:30/23:30、有效起點發布+2.5h；12h 圖只有 05:30/17:30 兩報，
    中午抓到的仍是早上那報。圖資時間比圖內發布早約 0.5~1.2 小時，故先 +80 分鐘再取發布時刻。
@@ -587,39 +583,61 @@ const qpfSpan = (m, base) => {
   const a = tw(base + n[1]*3600e3), b = tw(base + n[2]*3600e3);
   return day(a) === day(b) ? `${day(a)} ${hm(a)}–${hm(b)}` : `${day(a)} ${hm(a)}–${day(b)} ${hm(b)}`;
 };
-/* ---------- 降雨預報圖（P4：下拉選單） ---------- */
-/* 21 顆按鈕收成一個 <select id="qsel">：分組為併圖版／逐 12／逐 6／逐 3 小時，
-   沒有圖的組整個 optgroup 不出現。扁平清單的順序就是下拉選單的順序，
-   也是 ‹ › 箭頭與左右滑動的移動順序。 */
-function qpfOptions(list, comps, labelFn) {
-  const opts = [];
-  comps.forEach((c, i) => opts.push({kind:"comp", ref:i, label:c.label}));
-  const byGroup = {"12h": [], "6h": [], "3h": []};
-  list.forEach((m, i) => byGroup[qpfGroup(m)].push(i));
-  for (const g of ["12h", "6h", "3h"])
-    byGroup[g].forEach(i => opts.push({kind:"single", ref:i, label:labelFn(i), group:g}));
-  return opts;
+/* ---------- 降雨預報頁（融合版）：結論 → 時段按鈕（機率、溫度）→ 一張地圖 ---------- */
+/* 氣象署原圖 → 有效時段清單。過期、時間推算不出來的不列。 */
+function qpfSlots(list, group, now) {
+  const base = qpfBase(list, group);
+  if (base == null) return [];
+  return list.filter(m => qpfGroup(m) === group).map(m => {
+    const n = String(m.label || "").match(/^(\d+)[–-](\d+)\s*小時/);
+    return n ? {m, start: base + n[1]*3600e3, end: base + n[2]*3600e3} : null;
+  }).filter(s => s && s.end > now).sort((a, b) => a.start - b.start);
 }
-/* 上一步／下一步（P4）：在扁平清單裡移動；到頭就停，不循環。動不了回 null。 */
+/* 時段內的降雨機率取重疊的 3 小時值最高者；溫度取時段內逐時最低–最高。缺值回 null。 */
+function qpfSlotInfo(hourly, start, end) {
+  const pops = (hourly?.["3小時降雨機率"] || [])
+    .filter(r => Date.parse(r.t) < end && Date.parse(r.end) > start)
+    .map(r => r.ProbabilityOfPrecipitation).filter(v => v != null && v !== "" && !isNaN(+v)).map(Number);
+  const temps = (hourly?.["溫度"] || [])
+    .filter(r => Date.parse(r.t) >= start && Date.parse(r.t) < end)
+    .map(r => r.Temperature).filter(v => v != null && v !== "" && !isNaN(+v)).map(Number);
+  return {pop: pops.length ? Math.max(...pops) : null,
+          temp: !temps.length ? null : Math.min(...temps) === Math.max(...temps) ? `${temps[0]}°` : `${Math.min(...temps)}–${Math.max(...temps)}°`};
+}
+/* 地圖時段之後，第一個低溫 ≤15° 或降雨機率 ≥60% 的日子；沒有回 null。 */
+function qpfNextChange(weekly, after) {
+  const afterDay = parts(new Date(after - 1).toISOString()).day, days = new Map();
+  for (const [el, key, name] of [["最低溫度","MinTemperature","lo"], ["12小時降雨機率","ProbabilityOfPrecipitation","pop"]])
+    for (const r of weekly?.[el] || []) {
+      const day = parts(r.t).day, v = r[key];
+      if (day <= afterDay || v == null || v === "" || isNaN(+v)) continue;
+      const d = days.get(day) || {day, md: parts(r.t).md, lo: null, pop: null};
+      d[name] = d[name] == null ? +v : Math[name === "lo" ? "min" : "max"](d[name], +v);
+      days.set(day, d);
+    }
+  for (const d of [...days.values()].sort((a, b) => a.day.localeCompare(b.day))) {
+    const why = [...(d.lo != null && d.lo <= 15 ? [`低溫 ${d.lo}°`] : []), ...(d.pop != null && d.pop >= 60 ? [`降雨機率 ${d.pop}%`] : [])];
+    if (why.length) return `${d.md} ${why.join("、")}`;
+  }
+  return null;
+}
+/* 上一段／下一段：到頭就停，不循環。動不了回 null。 */
 function qpfStep(cur, dir, n) {
   const next = cur + dir;
   return (next < 0 || next >= n) ? null : next;
 }
-let qpfOpts = [], qpfCur = 0, qpfSwipeX = 0, qpfSwipeY = 0, qpfSwallowUntil = 0;
+let qpfList = [], qpfCur = 0, qpfSwipeX = 0, qpfSwipeY = 0, qpfSwallowUntil = 0;
 function qpfApply(i) {
-  const o = qpfOpts[i];
-  if (!o) return;
-  state.compSeen = true;
-  if (o.kind === "comp") state.comp = o.ref;
-  else { state.comp = null; state.qpf = o.ref; }
+  if (!qpfList[i]) return;
+  state.qpfStart = qpfList[i].start;
   renderMaps();
 }
 function qpfMove(dir) {
-  const next = qpfStep(qpfCur, dir, qpfOpts.length);
+  const next = qpfStep(qpfCur, dir, qpfList.length);
   if (next != null) qpfApply(next);
 }
 function qpfWire() {
-  const box = $("qboxwrap");
+  const box = $("qbox");
   if (!box || box.dataset.swired) return;
   box.dataset.swired = "1";
   box.addEventListener("touchstart", e => {
@@ -641,58 +659,88 @@ function qpfWire() {
       qpfMove(e.key === "ArrowLeft" ? -1 : 1);
   });
 }
+/* 原圖裁成台灣本島並蓋掉圖內圖例、離島框（同 morning.RAIN_CROP）；比例不是原圖版式就整張照放。 */
+const QPF_CROP = [0.295, 0.12, 0.90, 0.955];
+const QPF_BLANK = [[0, 0.11, 0.41, 0.45], [0.835, 0.45, 1, 0.945], [0.74, 0.935, 1, 0.975]];
+const QPF_LEGEND = [["#FF0000","70+"],["#FF9900","50"],["#FFCC00","40"],["#FFFF00","30"],["#33FF00","20"],["#339900","15"],["#0066FF","10"],["#0099FF","5"],["#00CCFF","2"],["#99FFFF","1"],["#C1C1C1","0.5"]];
+function qpfDraw(src, label) {
+  const a = document.createElement("a"), img = new Image();
+  a.href = src; a.target = "_blank"; a.rel = "noopener";
+  a.dataset.src = src;
+  img.onload = () => {
+    const w = img.naturalWidth, h = img.naturalHeight, c = document.createElement("canvas");
+    const fit = Math.abs(w / h - 0.83) < 0.03;
+    const [l, t, r, b] = fit ? QPF_CROP : [0, 0, 1, 1];
+    c.width = Math.round(w*(r-l)); c.height = Math.round(h*(b-t));
+    const g = c.getContext("2d");
+    g.drawImage(img, w*l, h*t, w*(r-l), h*(b-t), 0, 0, c.width, c.height);
+    if (fit) {
+      const px = document.createElement("canvas").getContext("2d");
+      px.drawImage(img, w*0.04, h*0.55, 1, 1, 0, 0, 1, 1);
+      const [cr, cg, cb] = px.getImageData(0, 0, 1, 1).data;
+      g.fillStyle = `rgb(${cr},${cg},${cb})`;
+      for (const [x0, y0, x1, y1] of QPF_BLANK) g.fillRect(w*(x0-l), h*(y0-t), w*(x1-x0), h*(y1-y0));
+    }
+    c.className = "qpfimg"; c.setAttribute("role", "img"); c.setAttribute("aria-label", label);
+    a.replaceChildren(c);
+  };
+  img.onerror = () => { a.textContent = "地圖讀不到"; };
+  img.src = src;
+  a.textContent = "地圖載入中";
+  return a;
+}
 function renderMaps() {
   const sec = state.ty?.maps;
   // 抓取超過 3 小時，或圖資時間超過 24 小時，都不顯示
   const list = sec?.ok && ageMin(sec.fetched) <= 180 ? sec.data.filter(m => !(m.issued && ageMin(m.issued) > 24*60)) : [];
-  const comps = state.ty?.composites?.ok && ageMin(state.ty.composites.fetched) <= 180
-    ? (state.ty.composites.data || []).filter(m => !(m.issued && ageMin(m.issued) > 24*60)) : [];
-  const sel = $("qsel"), box = $("qbox"), cap = $("qsrc");
-  if (!sel || !box || !cap) return;   // 舊快取頁面沒有新版元素時不報錯
-  if (!state.compSeen && comps.length) { state.comp = 0; state.compSeen = true; }   // 預設先看併圖，點單張才切走
-  if (state.comp != null && state.comp >= comps.length) state.comp = null;
-  if (!list.length && !comps.length) {
-    sel.innerHTML = ""; sel.disabled = true;
-    box.textContent = NA; cap.textContent = "";
+  const box = $("qbox"), cap = $("qsrc"), slotsEl = $("qslots");
+  if (!box || !cap || !slotsEl) return;   // 舊快取頁面沒有新版元素時不報錯
+  $("qtitle").textContent = `降雨預報・${shortName()}`;
+  const now = Date.now(), by = {};
+  for (const g of ["6h", "12h", "3h"]) by[g] = qpfSlots(list, g, now);
+  const main = by["6h"].length ? "6h" : "12h";
+  const groups = by["3h"].length ? {[main]: main === "6h" ? "逐 6 小時" : "逐 12 小時", "3h": "逐 3 小時"} : null;
+  if (!groups || !(state.qpfGroup in groups)) state.qpfGroup = main;
+  $("qgroups").hidden = !groups;
+  if (groups) chips("qgroups", groups, state.qpfGroup, k => { state.qpfGroup = k; renderMaps(); });
+  qpfList = by[state.qpfGroup];
+  const fsec = state.fc?.hourly, hourly = fsec?.ok ? fsec.data : null;
+  const wsec = state.fc?.weekly, weekly = wsec?.ok ? wsec.data : null;
+  const info = qpfList.map(s => qpfSlotInfo(hourly, s.start, s.end));
+  const tw = ms => parts(new Date(ms).toISOString());
+  const span = s => `${tw(s.start).hm.slice(0,2)}–${tw(s.end).hm.slice(0,2)}`;
+  const pops = info.map(x => x.pop).filter(v => v != null);
+  $("qhint").hidden = !qpfList.length;
+  $("qscale").hidden = !qpfList.length;
+  $("qweek").hidden = !qpfList.length;
+  if (!qpfList.length) {
+    $("qhead").textContent = "降雨預報圖：無資料"; $("qtop").textContent = "";
+    slotsEl.innerHTML = ""; box.textContent = NA; cap.textContent = ""; $("qmaptitle").textContent = "雨量分布";
     return;
   }
-  sel.disabled = false;
-  state.qpf = Math.min(state.qpf || 0, Math.max(0, list.length - 1));
-  qpfOpts = qpfOptions(list, comps, i => qpfSpan(list[i], qpfBase(list, qpfGroup(list[i]))));
-  qpfCur = qpfOpts.findIndex(o => o.kind === "comp" ? (state.comp != null && o.ref === state.comp)
-                                                    : (state.comp == null && o.ref === state.qpf));
-  if (qpfCur < 0) qpfCur = 0;
-  // 下拉選單：有圖的組才出現，空組整個 optgroup 不建
-  const groupOf = o => o.kind === "comp" ? "comp" : o.group;
-  const groupLabel = {comp:"併圖版", "12h":"逐 12 小時", "6h":"逐 6 小時", "3h":"逐 3 小時"};
-  const seen = [];
-  sel.innerHTML = qpfOpts.map((o, i) => {
-    const g = groupOf(o);
-    const open = seen.includes(g) ? "" : (seen.push(g), `<optgroup label="${groupLabel[g]}">`);
-    const close = (i === qpfOpts.length - 1 || groupOf(qpfOpts[i+1]) !== g) ? "</optgroup>" : "";
-    return `${open}<option value="${i}"${i === qpfCur ? " selected" : ""}>${esc(o.label)}</option>${close}`;
-  }).join("");
-  sel.onchange = () => qpfApply(+sel.value);
-  const prev = $("qprev"), next = $("qnext");
-  if (prev) { prev.disabled = qpfCur <= 0; prev.onclick = () => qpfMove(-1); }
-  if (next) { next.disabled = qpfCur >= qpfOpts.length - 1; next.onclick = () => qpfMove(1); }
+  const hours = Math.max(1, Math.round((qpfList.at(-1).end - now) / 3600e3));
+  if (pops.length) {
+    const lo = Math.min(...pops), hi = Math.max(...pops), i = info.findIndex(x => x.pop === hi);
+    $("qhead").textContent = `接下來 ${hours} 小時，${shortName()}降雨機率 ${lo === hi ? `${hi}%` : `${lo}–${hi}%`}`;
+    $("qtop").textContent = `最高：${tw(qpfList[i].start).md} ${span(qpfList[i])} 時 ${hi}%`;
+  } else {
+    $("qhead").textContent = `${shortName()}降雨機率：無資料`; $("qtop").textContent = "";
+  }
+  qpfCur = Math.max(0, qpfList.findIndex(s => s.start === state.qpfStart));
+  slotsEl.innerHTML = qpfList.map((s, i) => `<button data-i="${i}" class="${i === qpfCur ? "on" : ""}">
+    <span>${tw(s.start).md.split("/")[1]}日 ${span(s)}</span><b>雨${info[i].pop == null ? "–" : info[i].pop + "%"}</b><span>${info[i].temp ?? "–"}</span></button>`).join("");
+  slotsEl.onclick = e => { const b = e.target.closest("button"); if (b) qpfApply(+b.dataset.i); };
+  const s = qpfList[qpfCur], src = `data/${s.m.file}?t=${Date.parse(sec.fetched)}`;
+  const label = qpfSpan(s.m, s.start - s.m.label.match(/^\d+/)[0]*3600e3);
+  $("qmaptitle").textContent = `${label} 雨量分布`;
+  $("qscale").innerHTML = "<small>mm</small>" + QPF_LEGEND.map(([c, v]) => `<span><i style="background:${c}"></i>${v}</span>`).join("");
+  if (box.firstElementChild?.dataset.src !== src) box.replaceChildren(qpfDraw(src, `${label}定量降水預報圖`));
+  const missing = qpfExpected[state.qpfGroup] - list.filter(m => qpfGroup(m) === state.qpfGroup).length;
+  cap.textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${s.m.issued ? `圖資時間 ${stamp(s.m.issued)}。` : "圖資時間不明。"}時段依發布時刻推算，以圖上標示為準。降雨機率取時段內最高的 3 小時值。點圖看原圖。${missing > 0 ? `另有 ${missing} 段無資料。` : ""}`;
   qpfWire();
-  if (state.comp != null) {
-    const c = comps[state.comp], src = `data/${c.file}?t=${Date.parse(state.ty.composites.fetched)}`;
-    box.innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(c.label)}"></a>`;
-    cap.textContent = `竹東天氣併圖版：本站將氣象署定量降水預報單張圖併排合成，抓取 ${stamp(state.ty.composites.fetched)}。${c.issued ? `圖資時間 ${stamp(c.issued)}。` : "圖資時間不明。"}僅供參考，實際天氣以中央氣象署官網為準。點圖可放大。`;
-    return;
-  }
-  if (!list.length) { box.textContent = NA; cap.textContent = ""; return; }
-  const m = list[state.qpf], src = `data/${m.file}?t=${Date.parse(sec.fetched)}`;
-  box.innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener"><img class="qpfimg" src="${esc(src)}" alt="${esc(m.label)}定量降水預報圖"></a>`;
-  // 無資料段數按組計算，不再寫死總數 4；6h 尚未加入時不顯示該組的缺段提示。
-  const byGroup = {"12h": [], "6h": [], "3h": []};
-  list.forEach((x, i) => byGroup[qpfGroup(x)].push(i));
-  const missing = Object.entries(byGroup)
-    .filter(([g, idx]) => idx.length && qpfExpected[g] > idx.length)
-    .map(([g, idx]) => `逐${g.replace("h", "")}小時另有 ${qpfExpected[g] - idx.length} 段無資料`);
-  cap.textContent = `中央氣象署定量降水預報，抓取 ${stamp(sec.fetched)}。${m.issued ? `圖資時間 ${stamp(m.issued)}。` : "圖資時間不明。"}選單上的時間依各組發布時刻推算，有效時段以圖上標示為準。點圖可放大。${missing.length ? missing.join("；") + "。" : ""}`;
+  const next = qpfNextChange(weekly, qpfList.at(-1).end);
+  $("qweek").innerHTML = `<span>之後</span><b>${next ? `${esc(next)}，` : ""}看一週預報 ›</b>`;
+  $("qweek").onclick = () => { openTab("home"); $("week").parentElement.scrollIntoView(); };
 }
 
 /* ---------- 天氣早報（只顯示今天的） ---------- */
@@ -702,7 +750,7 @@ async function renderMorning() {
   const ok = m && m.date === parts(new Date().toISOString()).day && /^morning-[0-9-]+\.jpg$/.test(m.file);
   $("morning").hidden = !ok;
   if (ok) {
-    const extra = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來七日展望圖"], ["warn-curve", "預警曲線圖"], ["warn-near", "近期分段雨量圖"]]
+    const extra = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來七日展望圖"], ["warn-curve", "預警曲線圖"]]
       .filter(([k]) => /^[a-z]+(-[a-z]+)?-[0-9]{8}\.jpg$/.test(m[k] || ""))
       .map(([k, alt]) => `<a href="data/${m[k]}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m[k]}" alt="${alt}"></a>`).join("");
     $("morning").innerHTML = `<a href="data/${m.file}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m.file}" alt="今日天氣早報"></a>` + extra;
@@ -710,9 +758,7 @@ async function renderMorning() {
 }
 
 /* ---------- 分頁 ---------- */
-document.querySelector("nav").onclick = e => {
-  const tab = e.target.dataset.tab;
-  if (!tab) return;
+function openTab(tab) {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   for (const id of ["home","radar","obs","typhoon","rain"]) $(id).hidden = id !== tab;
   if (tab === "obs") { if (!map) initMap(); else map.invalidateSize(); renderObs(); }
@@ -721,7 +767,9 @@ document.querySelector("nav").onclick = e => {
   if (tab === "typhoon") { if (!tmap) initTyphoon(); else tmap.invalidateSize(); renderTyphoon(); }
   if (tab === "rain") renderMaps();
   scrollTo(0,0);
-};
+}
+document.querySelector("nav").onclick = ev => { const tab = ev.target.dataset.tab; if (tab) openTab(tab); };
+if (location.hash === "#rain") openTab("rain");      // LINE 預警附的連結直接開降雨預報頁
 /* ---------- 換地點 ---------- */
 const LOCNOTE = "換地點會改目前天氣、預報、出門準備和觀測。雷達與 1 小時降雨判斷也會跟著換（別處為約 5 公里一格的粗略資料）。快下雨通知、通知準確度、早報固定用竹東。";
 function fillTowns(county) {
