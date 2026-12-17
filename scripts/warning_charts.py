@@ -38,17 +38,17 @@ def _series(region_days, home):
 
     縣市資料涵蓋外（約第 5 天起）以竹東同日變化量延伸，圖上註明。
     """
-    rd = dict(region_days)
+    rd = {name: {x["date"]: x for x in days} for name, days in region_days}
     groups = [("北部・宜蘭", RED, ["北、桃", "基、宜"]),
               ("中部", "#FFFFFF", ["中～屏"]),
               ("南部・花東", GREEN, ["中～屏", "花、東"])]
     out = []
     for name, color, keys in groups:
         pts = []
-        for i in range(7):
-            lo = _mean([(rd.get(k) or [{}] * 7)[i].get("lo") for k in keys])
-            hi = _mean([(rd.get(k) or [{}] * 7)[i].get("hi") for k in keys])
-            if (lo is None or hi is None) and pts and i < len(home):
+        for i, h in enumerate(home):
+            lo = _mean([rd.get(k, {}).get(h["date"], {}).get("lo") for k in keys])
+            hi = _mean([rd.get(k, {}).get(h["date"], {}).get("hi") for k in keys])
+            if (lo is None or hi is None) and pts and None not in pts[-1]:
                 plo, phi = pts[-1]
                 hlo = home[i].get("lo"); hhi = home[i].get("hi")
                 phlo = home[i - 1].get("lo"); phhi = home[i - 1].get("hi")
@@ -101,10 +101,13 @@ def render_curve(path, home, region_days, stamp):
             if date.fromisoformat(day["date"]).weekday() >= 5:
                 d.rectangle([cx0 + dayw * i, cy0, cx0 + dayw * (i + 1), cy1], fill="#FADCDC")
 
-        def Y(t):
-            return cy1 - (t - 5) / 27 * (cy1 - cy0)
+        temps = [v for _, _, data in series for pair in data for v in pair if v is not None]
+        ymin, ymax = min(temps) - 9, max(temps) + 7   # 下方放標籤、上方放濕乾圓標
 
-        for t in (10, 15, 20, 25, 30):
+        def Y(t):
+            return cy1 - (t - ymin) / (ymax - ymin) * (cy1 - cy0)
+
+        for t in range(int(ymin // 5 + 1) * 5, int(ymax) + 1, 5):
             d.line([cx0, Y(t), cx1, Y(t)], fill="#FFFFFF", width=2)
             txt(cx0 - 16, Y(t), f"{t}°", 34, SUB, "rm")
 
@@ -133,35 +136,42 @@ def render_curve(path, home, region_days, stamp):
             if color == "#FFFFFF":
                 d.line(sp, fill="#7887A0", width=15, joint="curve")
             d.line(sp, fill=color, width=9, joint="curve")
-        if wet:  # 濕→乾圓標
+        if wet:  # 濕圓標；雨段結束後那天確定 <60% 才畫 →乾
             wi = home.index(wet)
+            after = next((x for x in home[wi:] if x.get("pop") is None or x["pop"] < 60), None)
+            turns_dry = bool(after) and after.get("pop") is not None
             bx = min(cx0 + dayw * wi + 10, 700)
-            for dx, lab, bg in ((0, "濕", BLUE), (200, "乾", "#962828")):
+            marks = [(0, "濕", BLUE)] + ([(200, "乾", "#962828")] if turns_dry else [])
+            for dx, lab, bg in marks:
                 d.ellipse([bx + dx, 380, bx + dx + 92, 472], fill=bg)
                 txt(bx + dx + 46, 426, lab, 52, "#FFFFFF", "mm")
-            d.line([bx + 102, 426, bx + 188, 426], fill=INK, width=7)
-            d.polygon([(bx + 188, 426), (bx + 164, 412), (bx + 164, 440)], fill=INK)
+            if turns_dry:
+                d.line([bx + 102, 426, bx + 188, 426], fill=INK, width=7)
+                d.polygon([(bx + 188, 426), (bx + 164, 412), (bx + 164, 440)], fill=INK)
             txt(bx + 46, 486, f"雨 {round(wet['pop'])}%", 34, BLUE, "ma")
         if drop[0] >= 4:
             bx = max(160, min(cx0 + dayw * drop[1] - 170, 640))
-            d.rounded_rectangle([bx, 760, bx + 340, 836], 14, fill="#781414")
-            txt(bx + 170, 798, f"氣溫驟降 {round(drop[0])}°", 44, "#FFFFFF", "mm")
+            d.rounded_rectangle([bx, 850, bx + 340, 920], 14, fill="#781414")
+            txt(bx + 170, 885, f"氣溫驟降 {round(drop[0])}°", 44, "#FFFFFF", "mm")
         mi = min(range(n), key=lambda i: home[i]["lo"])
-        txt(cx0 + dayw * (mi + 0.25), Y(home[mi]["lo"]) + 18,
-            f"最低 {round(home[mi]['lo'])}°", 40, RED, "ma")
-        bw = 968 / n
+        low = f"竹東 {_label(home[mi]['date'])[0]} 最低 {round(home[mi]['lo'])}°"
+        half = d.textlength(low, font=_font(40)) / 2 + 16
+        lx = max(cx0 + half, min(cx0 + dayw * (mi + 0.5), cx1 - half))
+        d.rounded_rectangle([lx - half, cy1 - 76, lx + half, cy1 - 12], 14, fill=CARD)
+        txt(lx, cy1 - 44, low, 40, RED, "mm")
+        bw = dayw
         for i, day in enumerate(home):
-            x0 = 44 + i * bw
+            x0 = cx0 + i * bw + 3
             wknd = date.fromisoformat(day["date"]).weekday() >= 5
-            d.rounded_rectangle([x0, 1050, x0 + bw - 12, 1258], 18,
+            d.rounded_rectangle([x0, 1050, x0 + bw - 6, 1258], 18,
                                 fill="#FDE8E8" if wknd else "#E3ECFB")
             lab, wd = _label(day["date"])
-            txt(x0 + (bw - 12) / 2, 1066, lab, 32, RED if wknd else BLUE, "ma")
-            txt(x0 + (bw - 12) / 2, 1106, wd, 56, INK, "ma")
-            txt(x0 + (bw - 12) / 2, 1176, f"{round(day['lo'])}-{round(day['hi'])}°", 31, INK, "ma")
+            txt(x0 + (bw - 6) / 2, 1066, lab, 32, RED if wknd else BLUE, "ma")
+            txt(x0 + (bw - 6) / 2, 1106, wd, 56, INK, "ma")
+            txt(x0 + (bw - 6) / 2, 1176, f"{round(day['lo'])}-{round(day['hi'])}°", 31, INK, "ma")
             pop = day.get("pop")
             rain = f"雨{round(pop)}%" if pop is not None else "—"
-            txt(x0 + (bw - 12) / 2, 1216, rain, 29,
+            txt(x0 + (bw - 6) / 2, 1216, rain, 29,
                 RED if (pop or 0) >= 60 else SUB, "ma")
         txt(56, 1296, "竹東逐日低–高溫（上列）；曲線為各區逐日低–高溫插值波形", 32, SUB, weight="Regular")
         txt(56, 1344, f"資料：中央氣象署一週預報・{stamp}", 32, SUB, weight="Regular")

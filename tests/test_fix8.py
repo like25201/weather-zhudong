@@ -23,5 +23,10 @@ class TestFix8(unittest.TestCase):
     def test_render_short_data_fails_soft(self):
         self.assertFalse(wc.render_curve("/tmp/x.jpg", HOME[:2], RD, "s"))
 
+    def test_series_aligns_by_date(self):
+        shifted = [(n, [{"date": f"2026-12-{d}", "lo": d, "hi": d + 5, "pop": 0}
+                        for d in range(18, 22)]) for n, _ in RD]
+        self.assertEqual(wc._series(shifted, HOME)[0][2][1], (18, 23))
+
 if __name__ == "__main__":
     unittest.main()

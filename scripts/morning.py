@@ -8,6 +8,7 @@ from datetime import datetime, time as clock, timedelta
 
 import fetch
 import insights
+import map_charts
 import notify
 import warning_charts
 
@@ -687,16 +688,25 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 warning, warning_items = w2["text"], w2["items"]
     except Exception:
         pass
-    # 修正包8：達提前預警門檻才產曲線預警圖，平常不產、不推。
-    has_warn_charts = bool(warning_items) and warning_charts.render_curve(
-        os.path.join(statedir, "warn-curve.jpg"), fc_days, region_days, stamp)
+    # 修正包8/9：達提前預警門檻才產預警圖（曲線、近期雨量、逐日），平常不產、不推。
+    warn_charts = []
+    if warning_items:
+        maps = ((load(os.path.join(outdir, "typhoon.json"), {}) or {}).get("maps") or {}).get("data") or []
+        dst = lambda kind: os.path.join(statedir, kind + ".jpg")
+        if warning_charts.render_curve(dst("warn-curve"), fc_days, region_days, stamp):
+            warn_charts.append("warn-curve")
+        if map_charts.render_near(dst("warn-near"), maps, outdir, fc_days, now, stamp):
+            warn_charts.append("warn-near")
+        if map_charts.render_daily(dst("warn-days"), maps, outdir, fc_days, now, stamp):
+            warn_charts.append("warn-days")
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
-                      "warn_charts": has_warn_charts,
+                      "warn_charts": warn_charts,
                       "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
                       "warning_sent_items": (state or {}).get("warning_sent_items") or [],
                       "warning_sent": (state or {}).get("warning_sent"),
+                      "warn_image_pending": (state or {}).get("warn_image_pending") if same_day else None,
                       "sent": same_day and state.get("sent", False),
                       "regs": [{"name": r["name"], "lo": r["lo"], "hi": r["hi"]} for r in regs]})
     print("早報已產生", [(r["name"], r["lo"], r["hi"], r["pops"], r["count"], r["total"]) for r in regs])
@@ -741,9 +751,11 @@ def publish(outdir, statedir, now):
         if f.startswith("morning-"):
             shutil.copyfile(os.path.join(hist, f), os.path.join(outdir, f))
     extra_files = {}
-    for key in ("distribution", "outlook", "warn-curve"):
+    made = state.get("warn_charts") or []
+    for key in ("distribution", "outlook", "warn-curve", "warn-near", "warn-days"):
         src = os.path.join(statedir, key + ".jpg")
-        if state.get(key if key in ("distribution", "outlook") else "warn_charts") and os.path.exists(src):
+        wanted = key in made if key.startswith("warn-") else state.get(key)
+        if wanted and os.path.exists(src):
             fname = f"{key}-{now:%Y%m%d}.jpg"
             shutil.copyfile(src, os.path.join(outdir, fname))
             extra_files[key] = fname
@@ -777,6 +789,13 @@ def push(statedir, now, mode, env, sender=push_image):
     state = load(state_path)
     if mode == "preview" or not made_today(state, now, statedir):
         return False
+    pending = state.get("warn_image_pending")
+    if mode == "auto" and pending and state.get("sent"):
+        token, user = env.get("LINE_TOKEN", "").strip(), env.get("LINE_USER_ID", "").strip()
+        left = [p for p in pending if not push_image(token, user, *p)]
+        if left != pending:
+            state = {**state, "warn_image_pending": left or None}
+            dump(state_path, state)
     if mode == "auto" and (state.get("sent") or not due(now) or not scheduled(state)):
         return False
     token, user, site = (env.get(k, "").strip() for k in ("LINE_TOKEN", "LINE_USER_ID", "SITE_URL"))
@@ -809,15 +828,15 @@ def push(statedir, now, mode, env, sender=push_image):
                     state = {**state, "warning_sent_items":
                              sent_items + [it["text"] for it in fresh]}
                     # 預警圖跟著新預警筆一起推，去重同 warning_sent_items
-                    if state.get("warn_charts"):
-                        site = env.get("SITE_URL", "").strip().rstrip("/")
-                        for kind in ("warn-curve",):
-                            img_url = f"{site}/data/{kind}-{now:%Y%m%d}.jpg"
-                            try:
-                                push_image(token, user, img_url,
-                                           str(uuid.uuid5(uuid.NAMESPACE_URL, kind + "/" + warn)))
-                            except Exception:
-                                pass
+                    site = env.get("SITE_URL", "").strip().rstrip("/")
+                    failed = []
+                    for kind in state.get("warn_charts") or []:
+                        img_url = f"{site}/data/{kind}-{now:%Y%m%d}.jpg"
+                        retry = str(uuid.uuid5(uuid.NAMESPACE_URL, kind + "/" + warn))
+                        if not push_image(token, user, img_url, retry):
+                            failed.append([img_url, retry])
+                    if failed:
+                        state = {**state, "warn_image_pending": failed}
             except Exception:
                 pass
     else:
