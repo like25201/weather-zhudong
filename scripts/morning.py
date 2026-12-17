@@ -9,6 +9,7 @@ from datetime import datetime, time as clock, timedelta
 import fetch
 import insights
 import notify
+import warning_charts
 
 START, FALLBACK, END = clock(5, 40), clock(6, 10), clock(8, 0)   # 開始、不再等雨量圖、放棄
 
@@ -686,7 +687,11 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 warning, warning_items = w2["text"], w2["items"]
     except Exception:
         pass
+    # 修正包8：達提前預警門檻才產曲線預警圖，平常不產、不推。
+    has_warn_charts = bool(warning_items) and warning_charts.render_curve(
+        os.path.join(statedir, "warn-curve.jpg"), fc_days, region_days, stamp)
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
+                      "warn_charts": has_warn_charts,
                       "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
@@ -736,9 +741,9 @@ def publish(outdir, statedir, now):
         if f.startswith("morning-"):
             shutil.copyfile(os.path.join(hist, f), os.path.join(outdir, f))
     extra_files = {}
-    for key in ("distribution", "outlook"):
+    for key in ("distribution", "outlook", "warn-curve"):
         src = os.path.join(statedir, key + ".jpg")
-        if state.get(key) and os.path.exists(src):
+        if state.get(key if key in ("distribution", "outlook") else "warn_charts") and os.path.exists(src):
             fname = f"{key}-{now:%Y%m%d}.jpg"
             shutil.copyfile(src, os.path.join(outdir, fname))
             extra_files[key] = fname
@@ -803,6 +808,16 @@ def push(statedir, now, mode, env, sender=push_image):
                 if notify.send(env, warn, str(uuid.uuid5(uuid.NAMESPACE_URL, "warn/" + warn))):
                     state = {**state, "warning_sent_items":
                              sent_items + [it["text"] for it in fresh]}
+                    # 預警圖跟著新預警筆一起推，去重同 warning_sent_items
+                    if state.get("warn_charts"):
+                        site = env.get("SITE_URL", "").strip().rstrip("/")
+                        for kind in ("warn-curve",):
+                            img_url = f"{site}/data/{kind}-{now:%Y%m%d}.jpg"
+                            try:
+                                push_image(token, user, img_url,
+                                           str(uuid.uuid5(uuid.NAMESPACE_URL, kind + "/" + warn)))
+                            except Exception:
+                                pass
             except Exception:
                 pass
     else:
