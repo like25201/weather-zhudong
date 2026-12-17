@@ -112,7 +112,7 @@ def render_cold(path, data, home_days, today, stamp):
         def t(x, y, s, size, color=INK, anchor="mm", weight="Bold"):
             d.text((x, y), s, font=_font(size, weight), fill=color, anchor=anchor)
 
-        t(540, 78, title[0], 96, BLUE, weight="Black")
+        t(540, 78, title[0], 96, BLUE)
         t(540, 178, title[1], 54, RED)
         xs = [254 + i * 199 for i in range(4)]
         home = dict(rows)["竹苗"]
