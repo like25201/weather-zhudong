@@ -107,5 +107,24 @@ class Cool(unittest.TestCase):
         self.assertLess(os.path.getsize(p), 1_000_000)
 
 
+class BaselineTest(unittest.TestCase):
+    """下午部署重建早報，不得覆蓋早上的今天高低溫。"""
+
+    def test_afternoon_rebuild_keeps_morning_values(self):
+        regs = lambda hi: [{"name": "竹、苗", "lo": 18, "hi": hi, "pops": []}]
+        early = morning.baseline(None, at(6), regs(26))
+        late = morning.baseline(early, at(17), regs(20))
+        self.assertEqual(late["regs"][0]["hi"], 26)
+        self.assertEqual(morning.baseline(late, at(22), regs(19))["regs"][0]["hi"], 26)
+
+    def test_no_morning_values_means_empty(self):
+        regs = [{"name": "竹、苗", "lo": 18, "hi": 20}]
+        self.assertEqual(morning.baseline(None, at(17), regs)["regs"], [])
+        stale = {"regs_date": "2000-01-01", "regs": regs}
+        self.assertEqual(morning.baseline(stale, at(17), regs)["regs"], [])
+        # 舊版狀態沒有 regs_date（今天 17:05 那份就是），不沿用
+        self.assertEqual(morning.baseline({"date": "x", "regs": regs}, at(17), regs)["regs"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,7 @@ import notify
 import warning_charts
 
 START, FALLBACK, END = clock(5, 40), clock(6, 10), clock(8, 0)   # 開始、不再等雨量圖、放棄
+BASELINE_END = clock(12, 0)   # 中午前產的才能當「今天高低溫」基準；之後預報只剩下午以後的時段
 
 REGIONS = [("北、桃", ["臺北市", "新北市", "桃園市"]),
            ("竹、苗", ["新竹市", "新竹縣", "苗栗縣"]),          # 竹東在這一格
@@ -485,6 +486,16 @@ def dump(path, data):
         json.dump(data, f, ensure_ascii=False)
 
 
+def baseline(state, now, regs):
+    """轉涼提示比較用的今天各區高低溫。中午後重建早報不覆蓋早上的值；早上沒產過就留空（轉涼提示略過），不拿殘缺時段充數。"""
+    today = now.date().isoformat()
+    if now.time() < BASELINE_END:
+        return {"regs": [{"name": r["name"], "lo": r["lo"], "hi": r["hi"]} for r in regs], "regs_date": today}
+    if state and state.get("regs_date") == today:
+        return {"regs": state["regs"], "regs_date": today}
+    return {"regs": [], "regs_date": None}
+
+
 def due(now):
     return START <= now.time() < END
 
@@ -730,7 +741,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                       "warning_sent": (state or {}).get("warning_sent"),
                       "warn_image_pending": (state or {}).get("warn_image_pending") if same_day else None,
                       "sent": same_day and state.get("sent", False),
-                      "regs": [{"name": r["name"], "lo": r["lo"], "hi": r["hi"]} for r in regs]})
+                      **baseline(state, now, regs)})
     print("早報已產生", [(r["name"], r["lo"], r["hi"], r["pops"], r["count"], r["total"]) for r in regs])
     return True
 
