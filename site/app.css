@@ -64,3 +64,8 @@ a.pill{display:inline-block;text-decoration:none;color:var(--blue)}
 .qnextcard{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;margin:12px 0;padding:12px 14px;border:1px solid var(--line);border-radius:16px;background:var(--sel);color:var(--ink);font:inherit;text-align:right;cursor:pointer}
 .qnextcard span{color:var(--teal);font-weight:700;white-space:nowrap}
 @media (max-width:360px){.qslots b{font-size:15px}.qslots span{font-size:11px}}
+#home>.card>h2{display:flex;justify-content:space-between;align-items:center;cursor:pointer}
+#home>.card>h2::after{content:"收合 ▴";font-size:12px;font-weight:500;color:var(--blue);background:var(--sel);border-radius:999px;padding:3px 10px}
+#home>.card.closed>h2{margin:0}
+#home>.card.closed>h2::after{content:"展開 ▾"}
+#home>.card.closed>:not(h2){display:none!important}

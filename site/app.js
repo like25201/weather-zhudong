@@ -740,7 +740,7 @@ function renderMaps() {
   qpfWire();
   const next = qpfNextChange(weekly, qpfList.at(-1).end);
   $("qweek").innerHTML = `<span>之後</span><b>${next ? `${esc(next)}，` : ""}看一週預報 ›</b>`;
-  $("qweek").onclick = () => { openTab("home"); $("week").parentElement.scrollIntoView(); };
+  $("qweek").onclick = () => { openTab("home"); $("c-week").classList.remove("closed"); $("c-week").scrollIntoView(); };
 }
 
 /* ---------- 早報附圖（只顯示今天的） ---------- */
@@ -753,7 +753,7 @@ async function renderMorning() {
     const extra = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來七日展望圖"], ["warn-curve", "預警曲線圖"]]
       .filter(([k]) => /^[a-z]+(-[a-z]+)?-[0-9]{8}\.jpg$/.test(m[k] || ""))
       .map(([k, alt]) => `<a href="data/${m[k]}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m[k]}" alt="${alt}"></a>`).join("");
-    $("morning").innerHTML = extra;      // 早報主圖只走 LINE 推送，網頁不放（檔案仍要發布給 LINE 抓）
+    $("morning").innerHTML = extra && "<h2>天氣圖表</h2>" + extra;      // 早報主圖只走 LINE 推送，網頁不放（檔案仍要發布給 LINE 抓）
     $("morning").hidden = !extra;
   }
 }
@@ -771,6 +771,20 @@ function openTab(tab) {
 }
 document.querySelector("nav").onclick = ev => { const tab = ev.target.dataset.tab; if (tab) openTab(tab); };
 if (location.hash === "#rain") openTab("rain");      // LINE 預警附的連結直接開降雨預報頁
+/* ---------- 首頁卡片收合 ---------- */
+/* 點標題列收合／展開，選擇記在這支手機；沒點過的只有通知準確度預設收起。 */
+let closedCards = ["c-acc"];
+try { const v = JSON.parse(localStorage.getItem("closed")); if (Array.isArray(v)) closedCards = v; } catch {}
+for (const el of document.querySelectorAll("#home > section.card:not(.rainline)")) el.classList.toggle("closed", closedCards.includes(el.id));
+$("home").addEventListener("click", e => {
+  const h = e.target.closest("section.card > h2");
+  if (!h) return;
+  const card = h.parentElement;
+  card.classList.toggle("closed");
+  closedCards = [...document.querySelectorAll("#home > section.card.closed")].map(el => el.id);
+  try { localStorage.setItem("closed", JSON.stringify(closedCards)); } catch {}
+});
+
 /* ---------- 換地點 ---------- */
 const LOCNOTE = "換地點會改目前天氣、預報、出門準備和觀測。雷達與 1 小時降雨判斷也會跟著換（別處為約 5 公里一格的粗略資料）。快下雨通知、通知準確度、早報固定用竹東。";
 function fillTowns(county) {
