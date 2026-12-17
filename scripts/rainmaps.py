@@ -56,7 +56,8 @@ def rain_map(grid):
                          0, (s - n) / MH / STEP, (n - LATS[0]) / STEP + 0.5),
                         resample=Image.BILINEAR)
     colors = []
-    for v in big.getdata():
+    px = big.load()
+    for v in (px[x, y] for y in range(MH) for x in range(MW)):
         c = NODATA_SEA
         for limit, color in SCALE:
             if v >= limit:
