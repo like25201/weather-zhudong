@@ -743,7 +743,7 @@ function renderMaps() {
   $("qweek").onclick = () => { openTab("home"); $("week").parentElement.scrollIntoView(); };
 }
 
-/* ---------- 天氣早報（只顯示今天的） ---------- */
+/* ---------- 早報附圖（只顯示今天的） ---------- */
 async function renderMorning() {
   let m = null;
   try { const r = await fetch(`data/morning.json?t=${Date.now()}`, {cache:"no-store"}); if (r.ok) m = await r.json(); } catch {}
@@ -753,7 +753,8 @@ async function renderMorning() {
     const extra = [["distribution", "溫度與天氣分布圖"], ["outlook", "未來七日展望圖"], ["warn-curve", "預警曲線圖"]]
       .filter(([k]) => /^[a-z]+(-[a-z]+)?-[0-9]{8}\.jpg$/.test(m[k] || ""))
       .map(([k, alt]) => `<a href="data/${m[k]}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m[k]}" alt="${alt}"></a>`).join("");
-    $("morning").innerHTML = `<a href="data/${m.file}" target="_blank" rel="noopener"><img class="qpfimg" src="data/${m.file}" alt="今日天氣早報"></a>` + extra;
+    $("morning").innerHTML = extra;      // 早報主圖只走 LINE 推送，網頁不放（檔案仍要發布給 LINE 抓）
+    $("morning").hidden = !extra;
   }
 }
 
