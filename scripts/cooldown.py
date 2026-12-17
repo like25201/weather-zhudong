@@ -105,7 +105,7 @@ def render(path, res, note, now):
         d.text((710, mid), label, font=number_font(40), fill="#FFFFFF" if strong else BLUE, anchor="mm")
         if r["wx"]:
             d.ellipse([830, y + 31, 850, y + 51], fill=WXCOLOR[r["wx"]])
-            d.text((862, y + 41), r["wx"], font=f(26, "Medium"), fill=INK, anchor="lm")
+            d.text((862, y + 41), r["wx"], font=f(26, "Bold"), fill=INK, anchor="lm")
         if r["pop"] is not None:
             d.rounded_rectangle([830, y + 74, 980, y + 90], 8, fill="#E3ECFB")
             d.rounded_rectangle([830, y + 74, 830 + max(16, int(150 * r["pop"] / 100)), y + 90], 8, fill=BLUE if r["pop"] >= 60 else TEAL)
