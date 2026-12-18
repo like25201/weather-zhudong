@@ -50,7 +50,8 @@ class TestComfort(unittest.TestCase):
     def test_headline(self):
         regs = [{"name": "竹、苗", "lo": 18, "hi": 21, "pops": [40, 20, 20], "wx": ["短暫陣雨"], "rh": 90}]
         tomorrow = [{"name": "竹、苗", "lo": 15, "hi": 17, "pops": [60], "wx": ["雨"]}]
-        text = insights.headline(regs, tomorrow, "鋒面通過，東北季風增強")
+        days = [{"date": "2026-12-14", "hi": 21}, {"date": "2026-12-15", "hi": 17}]
+        text = insights.headline(regs, tomorrow, "鋒面通過，東北季風增強", days=days, today_iso="2026-12-14")
         self.assertIn("鋒面", text)
         self.assertIn("濕涼", text)
         self.assertIn("轉涼", text)

@@ -504,7 +504,7 @@ def town_insights(weekly, hourly=None):
         if v is not None and r.get("t"):
             fallback[r["t"][:10]] = max(v, fallback.get(r["t"][:10], 0))
     warn = insights.early_warning(days, county_pops=fallback)
-    return {"headline": insights.headline(regs, tomorrow, scope="竹東"),
+    return {"headline": insights.headline(regs, tomorrow, scope="竹東", days=days, today_iso=days[0]["date"] if days else None),
             "warning": warn["text"] if warn else None,
             "warning_items": warn["items"] if warn else [],
             "days": [{**d, "wx": d["wx"][:2]} for d in days[:7]]}

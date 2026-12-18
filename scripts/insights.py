@@ -54,7 +54,53 @@ def region_phrase(r):
                           r.get("rh"), " ".join(r.get("wx", [])))
 
 
-def headline(today, tomorrow=None, overview="", scope="竹苗"):
+DROP_MIN = 4          # 高溫降幅達這個值才算「轉涼」；結論行與預警共用
+
+
+def high_drop(prev, cur):
+    """相鄰兩天的高溫降幅（整數，降為正）。prev/cur 是 daily_series 的日資料。
+    任一邊缺高溫、或兩天不是連續日，回 None——不顯示降幅，不各算各的。
+    結論行與提前預警都只能用這個函式算降幅（2026-12-19：同一次推送出現 7° 與 9°）。"""
+    from datetime import date
+    try:
+        if (date.fromisoformat(cur["date"]) - date.fromisoformat(prev["date"])).days != 1:
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    if prev.get("hi") is None or cur.get("hi") is None:
+        return None
+    return round(prev["hi"] - cur["hi"])
+
+
+def tomorrow_drop(days, today_iso):
+    """days（竹東鄉鎮一週日資料）裡「今日→明日」的高溫降幅；缺資料回 None。"""
+    by = {d.get("date"): d for d in days or []}
+    from datetime import date, timedelta
+    try:
+        nxt = (date.fromisoformat(today_iso) + timedelta(days=1)).isoformat()
+    except (TypeError, ValueError):
+        return None
+    if today_iso not in by or nxt not in by:
+        return None
+    return high_drop(by[today_iso], by[nxt])
+
+
+POP_SLOTS = ("今早", "今午", "今晚")   # 對應分布圖的 早／中／晚（06-12、12-18、18-24）
+
+
+def pop_peak(pops):
+    """[早,中,晚] 降雨機率 → (最大值, 時段標籤)；最大值同時出現在多段就都列（今午／今晚）。全缺回 None。"""
+    if pops and len(pops) != len(POP_SLOTS):      # 不是早／中／晚三段（例如鄉鎮整日最大值）：只給數字，不標時段
+        vals = [p for p in pops if p is not None]
+        return (max(vals), "今日") if vals else None
+    got = [(i, p) for i, p in enumerate(pops or []) if p is not None]
+    if not got:
+        return None
+    top = max(p for _, p in got)
+    return top, "／".join(POP_SLOTS[i] for i, p in got if p == top)
+
+
+def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today_iso=None):
     """一句話結論。today/tomorrow: 五區 regs（morning.regions 格式）。
 
     規則：概況文字含鋒面/東北季風就點名；竹苗與北桃降雨機率、溫度
@@ -72,23 +118,22 @@ def headline(today, tomorrow=None, overview="", scope="竹苗"):
         parts.append("鋒面影響")
     elif "東北季風" in ov or "東北風" in ov:
         parts.append("東北季風影響")
-    pop = max([p for p in home.get("pops", []) if p is not None], default=0)
+    peak = pop_peak(home.get("pops"))
+    pop, slot = peak if peak else (0, "")
     phrase = region_phrase(home)
     if pop >= 60:
-        parts.append(f"{scope}降雨機率最高 {pop}%，出門記得帶傘")
+        parts.append(f"{slot}{scope}降雨機率最高 {pop}%，出門記得帶傘")
     elif pop >= 40:
-        parts.append(f"{scope}有短暫雨機會（{pop}%），{phrase}")
+        parts.append(f"{scope}{slot}有短暫雨機會（{pop}%），{phrase}")
     else:
         parts.append(f"{scope}{phrase}，{home['lo']}-{home['hi']}°")
-    if tomorrow:
-        tby = {r["name"]: r for r in tomorrow}
-        th = tby.get("竹、苗")
-        if th and th.get("hi") is not None and home.get("hi") is not None:
-            drop = home["hi"] - th["hi"]
-            if drop >= 4:
-                parts.append(f"明天明顯轉涼，高溫降約 {drop}°")
-            elif drop <= -4:
-                parts.append(f"明天回暖，高溫升約 {-drop}°")
+    # 降幅只看竹東鄉鎮日資料（與提前預警同一函式、同一口徑）；沒有就不寫，不拿縣市區域值湊
+    drop = tomorrow_drop(days, today_iso)
+    if drop is not None:
+        if drop >= DROP_MIN:
+            parts.append(f"明天明顯轉涼，竹東高溫降約 {drop}°")
+        elif drop <= -DROP_MIN:
+            parts.append(f"明天回暖，竹東高溫升約 {-drop}°")
     return "；".join(parts) + "。"
 
 
@@ -138,8 +183,9 @@ def outlook_trigger(days):
     """
     reasons = []
     for prev, cur in zip(days, days[1:]):
-        if prev.get("hi") is not None and cur.get("hi") is not None and prev["hi"] - cur["hi"] >= 4:
-            reasons.append(f"{cur['date'][5:]} 高溫降約 {round(prev['hi'] - cur['hi'])}°")
+        drop = high_drop(prev, cur)
+        if drop is not None and drop >= DROP_MIN:
+            reasons.append(f"{cur['date'][5:]} 高溫降約 {drop}°")
     for d in days[1:]:
         if d.get("lo") is not None and d["lo"] <= 15:
             reasons.append(f"{d['date'][5:]} 低溫下探 {round(d['lo'])}°")
@@ -176,8 +222,9 @@ def early_warning(days, today=None, county_pops=None):
         if cur.get("lo") is not None and cur["lo"] <= 15:
             tags.append(f"低溫約 {round(cur['lo'])}°")
             advice.append("注意保暖")
-        if prev.get("hi") is not None and cur.get("hi") is not None and prev["hi"] - cur["hi"] >= 4:
-            tags.append(f"高溫降約 {round(prev['hi'] - cur['hi'])}°")
+        drop = high_drop(prev, cur)
+        if drop is not None and drop >= DROP_MIN:
+            tags.append(f"高溫降約 {drop}°")
             if "注意保暖" not in advice:
                 advice.append("留意降溫、適時添衣")
         cpop = pop_of(cur)

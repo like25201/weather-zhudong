@@ -41,6 +41,30 @@ def county_summary(el, day):
             max(rhs) if rhs else None)
 
 
+def period_label(start, end):
+    """綜合描述的有效時段 → 短標籤；時間讀不出來回 None（呼叫端就不顯示機率）。"""
+    try:
+        s, e = datetime.fromisoformat(start), datetime.fromisoformat(end)
+    except (TypeError, ValueError):
+        return None
+    if e <= s:
+        return None
+    if (s.hour, e.hour) == (6, 18) and (e - s) == timedelta(hours=12):
+        return "白天"
+    if (s.hour, e.hour) == (18, 6) and (e - s) == timedelta(hours=12):
+        return "晚上至清晨"
+    return f"{s:%H}–{e:%H}時"
+
+
+def label_overview_pop(text, start, end):
+    """概況文字裡的「降雨機率 N%」補上時段（例：新竹縣白天降雨機率20%）。
+    查不到有效時段就整句拿掉，不猜時段。"""
+    label = period_label(start, end)
+    if label:
+        return re.sub(r"降雨機率\s*(?:為)?\s*(\d+)\s*%", lambda m: f"{label}降雨機率{m.group(1)}%", text)
+    return re.sub(r"降雨機率[^。]*。?", "", text)
+
+
 def county_overview(data, day, county="新竹縣"):
     """氣象署預報裡的「天氣預報綜合描述」文字（今天最早一段）。抓不到就回 None，早報照做、不放概況。"""
     for r in data.get(county, {}).get("天氣預報綜合描述", []):
@@ -48,6 +72,7 @@ def county_overview(data, day, county="新竹縣"):
         if t.startswith(day) and text:
             # 氣溫以下方各區數字為準：原文是單一縣市的溫度，會和區域平均對不上，所以拿掉
             text = re.sub(r"(?:溫度|氣溫)[^。]*。?", "", text).strip()
+            text = label_overview_pop(text, t, r.get("end")).strip()
             if text:
                 return f"{county}：{text}"
     return None
@@ -368,6 +393,10 @@ def wrap(d, text, f, width, max_lines):
     lines, cur = [], ""
     for ch in text:
         if d.textlength(cur + ch, font=f) > width:
+            if ch in "。，、；：！？）" and len(cur) > 1:   # 標點不放行首：前一字一起移到下一行
+                lines.append(cur[:-1])
+                cur = cur[-1] + ch
+                continue
             lines.append(cur)
             cur = ch
         else:
@@ -387,11 +416,20 @@ def fit_headline(d, text, max_width=1000):
     for size in range(25, 21, -1):
         if d.textlength(text, font=font(size, "Bold")) <= max_width:
             return size, [text]
-    parts = [p for p in re.split(r"(?<=。)", text) if p]
+    clauses = [c for c in re.split(r"(?<=[；。])", text) if c]
     for size in (24, 22):
         f = font(size, "Bold")
-        if len(parts) >= 2 and len(parts) <= 3 and all(d.textlength(p, font=f) <= max_width for p in parts):
-            return size, parts
+        # 優先在「；」「。」處斷行（子句整段不拆開），兩行放得下才用
+        packed, cur = [], ""
+        for c in clauses:
+            if cur and d.textlength(cur + c, font=f) > max_width:
+                packed.append(cur)
+                cur = c
+            else:
+                cur += c
+        packed.append(cur)
+        if len(packed) <= (2 if size == 24 else 3) and all(d.textlength(p, font=f) <= max_width for p in packed):
+            return size, packed
         lines = wrap(d, text, f, max_width, 99)
         if len(lines) <= 2:
             return size, lines
@@ -459,7 +497,6 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
             d.text((16, top), line, font=font(28), fill=INK2)
             top += 38
     w = 1080 / 5
-    d.text((20, 960 + UP + shift), "▼ 降雨機率（%，非雨量）", font=font(22, "Bold"), fill=HEAD, anchor="lm")
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
         d.text((x, 762 + UP + shift), r["name"], font=font(52), fill=INK2, anchor="mm")
@@ -594,7 +631,7 @@ def counties(records):
             for e in loc.get("WeatherElement", []):
                 rows = []
                 for t in e.get("Time", []):
-                    row = {"t": t.get("DataTime") or t.get("StartTime")}
+                    row = {"t": t.get("DataTime") or t.get("StartTime"), "end": t.get("EndTime")}
                     for ev in t.get("ElementValue", []):
                         for k, v in ev.items():
                             row[k] = None if v in ("", " ", "-", "-99", None) else v
@@ -699,7 +736,10 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     extra = {"overview": overview} if overview else {}
     tomorrow = (now + timedelta(days=1)).date().isoformat()
     t_sums = {c: county_summary(data[c], tomorrow) for _, cs in REGIONS for c in cs if c in data}
-    headline = insights.headline(regs, regions(t_sums), overview or "")
+    # 竹東鄉鎮一週預報（forecast.json）：結論行的高溫降幅與預警文字共用同一份日資料、同一函式
+    fc_days = (((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("insights") or {})
+               .get("data") or {}).get("days") or []
+    headline = insights.headline(regs, regions(t_sums), overview or "", days=fc_days, today_iso=now.date().isoformat())
     if headline:
         extra["headline"] = headline
     # P1-2：雨勢摘要（圖色估計，僅供參考）。雨量圖檔不存在／讀不到就沒有摘要，早報照做。
@@ -725,8 +765,6 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     region_days = outlook_region_days(data, now)
     # 竹東鄉鎮一週預報涵蓋七日（forecast.json insights.days），放展望圖第一列，
     # 五區縣市資料涵蓋外的日子明標無資料——12/19-20 這類事件才看得到。
-    fc_days = (((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("insights") or {})
-               .get("data") or {}).get("days") or []
     if fc_days:
         region_days = [("竹東", fc_days[:7])] + region_days
     home_days = dict(region_days).get("竹東") or dict(region_days).get("竹、苗", [])
