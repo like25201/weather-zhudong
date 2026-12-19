@@ -12,6 +12,7 @@ import nowcast
 
 FILEAPI = "https://opendata.cwa.gov.tw/fileapi/v1/opendataapi/"
 RADIUS_KM = 10          # 通知範圍
+WIDE_KM = 20            # 外圍範圍：雨區還在外圈時提前抓（2026-12-20）
 TOWN_KM = 3             # 首頁「竹東會不會下雨」取樣範圍
 MAP_KM = 80             # 網頁地圖顯示預報雨區的範圍
 STALE_MIN = 40          # 超過就視為沒資料
@@ -121,7 +122,9 @@ def radar_section(text, now, diag=None):
     if all(v <= -900 for v in raw):
         raise ValueError("竹東周邊回波無觀測資料")
     vals = [v for v in raw if v > -90]
-    return {"time": g["time"], "max_dbz": max(vals) if vals else 0.0, "valid": len(vals)}
+    wide = [v for _, _, v in cells(g, WIDE_KM, missing=True) if v > -90]
+    return {"time": g["time"], "max_dbz": max(vals) if vals else 0.0, "valid": len(vals),
+            "wide_dbz": max(wide) if wide else 0.0}
 
 
 def qpf_section(text, now, diag=None):
@@ -221,6 +224,17 @@ def previous_frames(site_url):
         return []
 
 
+def log_summary(log):
+    """新舊規則對照（只算帶 rule 欄位的新紀錄）：新規則達標輪數、舊規則達標輪數、只有新規則達標的輪數，
+    以及實際推播數。誤報與否要對 accuracy.json 的 alerts（hit／raining／dry）。"""
+    new = [e for e in log if e.get("rule")]
+    return {"since": new[0]["t"] if new else None, "rounds": len(new),
+            "new_wet": sum(1 for e in new if e.get("wet")),
+            "old_wet": sum(1 for e in new if e.get("old_wet")),
+            "only_new_wet": sum(1 for e in new if e.get("wet") and not e.get("old_wet")),
+            "pushed": sum(1 for e in new if e.get("pushed"))}
+
+
 def run_notify(radar, qpf, state_path, env, now, push=notify.push, log_path=None):
     dbz = radar["data"]["max_dbz"] if radar["ok"] else None
     mm = qpf["data"]["max_mm"] if qpf["ok"] else None
@@ -229,13 +243,14 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push, log_path=None
             state = json.load(f)
     except (OSError, ValueError):
         state = None
-    go, state = notify.decide(state, now, dbz, mm)
-    print(f"通知判斷 回波={dbz} dBZ 預報雨量={mm} mm 符合條件={go}（門檻 {notify.DBZ_MIN} dBZ／{notify.MM_MIN} mm）"
+    wide = radar["data"].get("wide_dbz") if radar["ok"] else None
+    go, state = notify.decide(state, now, dbz, mm, wide)
+    print(f"通知判斷 回波={dbz} dBZ 外圍回波={wide} dBZ 預報雨量={mm} mm 符合條件={go}（門檻 {notify.DBZ_MIN} dBZ／{notify.MM_MIN} mm）"
           f" 理由={(state.get('decision') or {}).get('reason')}"
           f" 狀態：已通知這場雨={state.get('handled')} 上次通知回波={state.get('level')} 上次有雨={state.get('last_wet')} 今日已通知={state.get('count')} 則")
     pushed = False
     if go and notify.can_send(env):
-        if notify.send(env, notify.message(now, dbz, mm, state.get("escalate", False)), state["retry_key"], line=push):
+        if notify.send(env, notify.message(now, dbz, mm, state.get("escalate", False), wide), state["retry_key"], line=push):
             state = notify.sent(state, now)
             pushed = True
             print("已推播")
@@ -254,7 +269,11 @@ def run_notify(radar, qpf, state_path, env, now, push=notify.push, log_path=None
         try:
             os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
             with open(log_path, "w", encoding="utf-8") as f:
-                json.dump({"updated": now.isoformat(timespec="seconds"), "log": state["log"]},
+                json.dump({"updated": now.isoformat(timespec="seconds"), "rule": notify.RULE,
+                           "rules": {"new": {"dbz": notify.DBZ_MIN, "wide_dbz": notify.DBZ_WIDE_MIN, "mm": notify.MM_MIN,
+                                             "confirm": notify.DBZ_CONFIRM, "strong_mm": notify.MM_STRONG},
+                                     "old": notify.OLD_RULE},
+                           "summary": log_summary(state["log"]), "log": state["log"]},
                           f, ensure_ascii=False, separators=(",", ":"))
         except OSError as e:
             print("通知決策日誌寫檔失敗", type(e).__name__)

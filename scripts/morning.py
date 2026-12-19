@@ -445,7 +445,31 @@ def peak_label(h, base):
     return base - h - 46, RED
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None):
+def draw_judgement(img, d, sentences, max_lines=4):
+    """地面圖底部的規則判讀面板。句子放不下就從尾端捨去，不截字。"""
+    from PIL import Image, ImageDraw
+    f = font(17, "Bold")
+    title = "規則判讀，非人工（測站實測＋竹東預報，位置為風向粗估）"
+    lines = []
+    for s in sentences:
+        lines += wrap(d, "・" + s, f, SW - 32, 99)
+    while len(lines) > max_lines and sentences:
+        sentences = sentences[:-1]
+        lines = []
+        for s in sentences:
+            lines += wrap(d, "・" + s, f, SW - 32, 99)
+    if not lines:
+        return
+    h = 30 + 23 * len(lines) + 6      # 4 行 128 px：面板頂端 ≥ 地面圖「台灣」標示下緣，不蓋它
+    y0 = 84 + SURF_H - h
+    layer = Image.new("RGB", (SW, h), "#FFFFFF")
+    img.paste(layer, (0, y0), Image.new("L", (SW, h), 225))
+    d.text((16, y0 + 15), title, font=font(16, "Bold"), fill="#B23B2E", anchor="lm")
+    for i, ln in enumerate(lines):
+        d.text((16, y0 + 30 + 12 + 23 * i), ln, font=f, fill="#222831", anchor="lm")
+
+
+def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None, judgement=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
     line = headline or rain_summary
@@ -467,8 +491,10 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
                 d.text((cx, cy + 38), "台灣", font=font(30, "Bold"), fill="#2F5E8E", anchor="mm")
             if path_ == surface and overview:
                 annotate_surface(d, overview)   # P1-3：含「東北季風／鋒面」才畫標註，否則留白
-                rule_note = surface_note(overview)
-                if rule_note:                    # 規則判讀句：白底、地面圖底部，標明非人工
+                rule_note = None if judgement else surface_note(overview)
+                if judgement:                    # 規則判讀（synoptic.py）：半透明白底面板，地面圖底部，標明非人工
+                    draw_judgement(img, d, judgement)
+                if rule_note:                    # 沒有判讀句時退回關鍵詞提示
                     ny = 84 + SURF_H - 22
                     d.rectangle([0, ny - 20, SW, ny + 20], fill="#FFFFFF")
                     d.text((SW // 2, ny), rule_note, font=font(18, "Bold"), fill="#45494D", anchor="mm")
@@ -750,11 +776,21 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
             extra["rain_summary"] = summary
             if extra.get("headline"):
                 extra["headline"] = extra["headline"] + summary
+    try:    # 規則判讀（測站實測＋竹東預報）：任何一步失敗就不講，早報照做
+        import synoptic
+        obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
+        fcw = load(os.path.join(outdir, "forecast.json"), {}) or {}
+        obs_time = datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None
+        said = synoptic.judge(obs.get("data") or [], ((fcw.get("hourly") or {}).get("data")) or {}, overview or "", now, obs_time)
+        if said:
+            extra["judgement"] = said
+    except Exception as e:
+        print("規則判讀略過", type(e).__name__)
     try:
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
     except TypeError:
         # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
-        extra.pop("headline", None); extra.pop("rain_summary", None)
+        extra.pop("headline", None); extra.pop("rain_summary", None); extra.pop("judgement", None)
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
     same_day = bool(state) and state.get("date") == now.date().isoformat() and datetime.fromisoformat(state["made"]).time() >= START
@@ -803,7 +839,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 print("低溫特報表資料讀不到：", source, type(e).__name__)
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "warn_charts": warn_charts,
-                      "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
+                      "headline": extra.get("headline"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
                       "warning_sent_items": (state or {}).get("warning_sent_items") or [],

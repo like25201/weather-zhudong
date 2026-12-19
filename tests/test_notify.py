@@ -20,16 +20,41 @@ def run(events, state=None):
 
 class T(unittest.TestCase):
     def test_threshold(self):
-        self.assertEqual(run([(h(0), 29.9, 2.9)])[0], [])
-        self.assertEqual(run([(h(0), 30, None)])[0], [h(0)])
-        self.assertEqual(run([(h(0), None, 3.0)])[0], [h(0)])
+        self.assertEqual(run([(h(0), 24.9, 1.9)])[0], [])          # 2026-12-20 門檻降一級：25 dBZ／2 mm
+        self.assertEqual(run([(h(0), 25, None)])[0], [h(0)])
+        self.assertEqual(run([(h(0), None, 2.0)])[0], [h(0)])
         self.assertEqual(run([(h(0), None, None)])[0], [])
 
     def test_forecast_needs_radar_echo(self):
         self.assertEqual(run([(h(0), 0, 3.0)])[0], [])        # 14:31 誤報：只有預報雨量、雷達沒回波
-        self.assertEqual(run([(h(0), 14.9, 5.0)])[0], [])
-        self.assertEqual(run([(h(0), 15, 3.0)])[0], [h(0)])   # 預報達標＋雷達有回波才通知
-        self.assertEqual(run([(h(0), 20, 2.9)])[0], [])
+        self.assertEqual(run([(h(0), 9.9, 5.0)])[0], [])
+        self.assertEqual(run([(h(0), 10, 2.0)])[0], [h(0)])   # 預報達標＋雷達有回波才通知
+        self.assertEqual(run([(h(0), 20, 1.9)])[0], [])
+
+    def test_strong_forecast_bypasses_radar(self):
+        # 12/19 13:17：預報 9.2 mm、雷達 0 dBZ，舊規則被擋到 13:31；強預報（>=6 mm）不需雷達確認
+        self.assertEqual(run([(h(0), 0, 9.2)])[0], [h(0)])
+        self.assertEqual(run([(h(0), 0, 5.9)])[0], [])
+        self.assertEqual(run([(h(0), 0, 6.0)])[0], [h(0)])
+
+    def test_wide_radius_radar(self):
+        def go(dbz, mm, wide):
+            g, st = notify.decide(None, T0, dbz, mm, wide)
+            return g, st["decision"]
+        g, d = go(10, 0, 30)                # 近處沒雨、20 公里內已有 30 dBZ：提前通知
+        self.assertTrue(g); self.assertTrue(d["wide_wet"]); self.assertFalse(d["old_wet"])
+        self.assertFalse(go(10, 0, 29.9)[0])
+        self.assertFalse(go(10, 0, None)[0])    # 舊呼叫方式（沒有外圍值）行為不變
+        self.assertIn("20 公里內", notify.message(T0, 10, 0, False, 31))
+        self.assertIn("10 公里內", notify.message(T0, 26, 0, False, 31))
+
+    def test_log_marks_old_rule(self):
+        _, st = notify.decide(None, T0, 26.5, 0.4)
+        d = st["decision"]
+        self.assertEqual((d["wet"], d["old_wet"], d["rule"]), (True, False, notify.RULE))
+        _, st = notify.decide(None, T0, 44, 0)
+        self.assertEqual((st["decision"]["wet"], st["decision"]["old_wet"]), (True, True))
+        self.assertTrue(notify.old_rule_wet(None, 3.0)); self.assertFalse(notify.old_rule_wet(0, 9.2))
 
     def test_one_per_rain_event(self):
         # 連下 5 小時：同一場雨只通知一次，但壓制上限 3 小時，滿 3 小時重新提醒一次
