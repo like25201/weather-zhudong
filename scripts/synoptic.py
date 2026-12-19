@@ -84,7 +84,7 @@ def front_timing(hourly, now, front_word):
             cool = round(before[-1] - min(after))
     shift_text = None
     if shift:
-        shift_text = f"竹東預報{hour_word(shift)}風向轉偏北" + (f"、氣溫約降 {cool}°" if cool else "") + f"，{front_word}預估此時通過"
+        shift_text = f"竹東預報{hour_word(shift)}風向轉偏北" + (f"、氣溫約降 {cool}°" if cool else "") + (f"，{front_word}預估此時通過" if front_word else "，冷空氣預估此時抵達")
     pops = [(t, v) for t, v in series("3小時降雨機率", "ProbabilityOfPrecipitation") if t >= now - timedelta(hours=3)]
     leave = None
     nums = [(t, float(v)) for t, v in pops if v not in (None, "-")]
@@ -97,9 +97,9 @@ def front_timing(hourly, now, front_word):
 def judge(stations, hourly, overview, now, obs_time=None):
     """回傳判讀句清單。測站資料超過 2 小時沒更新就不講氣壓與風；每句都要有資料才出現。"""
     out = []
-    fresh = bool(stations) and (obs_time is None or now - obs_time <= STALE)
+    fresh = bool(stations) and obs_time is not None and now - obs_time <= STALE   # 不知道抓取時間就不當現況
     text = overview or ""
-    front_word = "鋒面" if "鋒面" in text else "冷空氣前緣"
+    front_word = "鋒面" if "鋒面" in text else ""
     mon = monsoon(stations) if fresh else None
     hp = high_pressure(stations) if fresh else None
     if hp is not None and hp >= HP_MID:

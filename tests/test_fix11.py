@@ -54,12 +54,20 @@ class Judge(unittest.TestCase):
 
     def test_no_data_says_nothing(self):
         self.assertEqual(synoptic.judge([], {}, "", self.now), [])
-        self.assertEqual(synoptic.judge(self.stations(1010, wdir=180, wind=1), {}, "", self.now), [])   # 低壓、無北風
+        self.assertEqual(synoptic.judge(self.stations(1010, wdir=180, wind=1), {}, "", self.now, obs_time=self.now), [])   # 低壓、無北風
 
     def test_strong_high_and_monsoon(self):
-        out = synoptic.judge(self.stations(1028), {}, "", self.now)
+        out = synoptic.judge(self.stations(1028), {}, "", self.now, obs_time=self.now)
         self.assertTrue(out[0].startswith("冷氣團偏強") and "hPa" in out[0])
         self.assertTrue(any("東北季風影響" in s for s in out))
+
+    def test_no_front_word_without_overview(self):
+        h = hourly(["西南風", "西南風", "北風", "北風"], [20, 21, 17, 16])
+        out = " ".join(synoptic.judge([], h, "多雲", self.now))
+        self.assertIn("冷空氣預估此時抵達", out); self.assertNotIn("鋒面", out)
+
+    def test_unknown_obs_time_not_used(self):
+        self.assertEqual(synoptic.judge(self.stations(1028), {}, "", self.now, obs_time=None), [])
 
     def test_stale_obs_not_used(self):
         self.assertEqual(synoptic.judge(self.stations(1028), {}, "", self.now, obs_time=self.now - timedelta(hours=3)), [])
@@ -72,7 +80,7 @@ class Judge(unittest.TestCase):
         self.assertEqual(synoptic.judge([], hourly(["東北風"] * 4, [20] * 4), "鋒面通過", self.now), [])
 
     def test_no_invented_center_coordinates(self):
-        out = " ".join(synoptic.judge(self.stations(1028), {}, "", self.now))
+        out = " ".join(synoptic.judge(self.stations(1028), {}, "", self.now, obs_time=self.now))
         self.assertNotIn("°E", out); self.assertNotIn("中心", out)
 
 

@@ -493,7 +493,10 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
                 annotate_surface(d, overview)   # P1-3：含「東北季風／鋒面」才畫標註，否則留白
                 rule_note = None if judgement else surface_note(overview)
                 if judgement:                    # 規則判讀（synoptic.py）：半透明白底面板，地面圖底部，標明非人工
-                    draw_judgement(img, d, judgement)
+                    try:
+                        draw_judgement(img, d, judgement)
+                    except Exception as e:      # 判讀面板出錯不能讓整張早報失敗
+                        print("判讀面板略過", type(e).__name__)
                 if rule_note:                    # 沒有判讀句時退回關鍵詞提示
                     ny = 84 + SURF_H - 22
                     d.rectangle([0, ny - 20, SW, ny + 20], fill="#FFFFFF")
