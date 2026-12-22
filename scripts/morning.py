@@ -126,6 +126,8 @@ def font(size, weight="Regular"):
 INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
 UP = 130                                 # 上半部加高，讓雨量圖放大、地面圖下方放概況說明（4 行）
+BAR_STEP, BAR_HALF = 46, 21            # 長條中心間距／半寬：條寬 42、間隙 4，三條成一組
+GROUP_HALF = BAR_STEP + BAR_HALF + 6    # 一組的半寬（含刻度線／底線兩端）= 73
 SW = 680                                 # 左側（地面圖）寬度
 SURF_K = SW / 744                        # 相對舊版 744 寬的縮放
 SURF_H = round(610 * SURF_K)             # 地面圖高度（維持原長寬比）
@@ -535,28 +537,28 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
         # 百分比數字只標在第一區左側（共用刻度），避免五區都標而互相重疊。
         for frac in (0.5, 1.0):
             yy = base - int(100 * frac * 0.85)
-            d.line([x - 82, yy, x + 82, yy], fill="#D9E1EF", width=2)
+            d.line([x - GROUP_HALF, yy, x + GROUP_HALF, yy], fill="#D9E1EF", width=2)
         if i == 0:
             # 50%/100% 標在第一區左側（共用刻度）；0% 就是底線本身，不另標（會撞到長條）。
             for frac, tag in ((0.5, "50%"), (1.0, "100%")):
-                d.text((x + 86, base - int(100 * frac * 0.85) - 4), tag, font=font(15), fill=GRAY, anchor="lb")   # 放在第一區與第二區之間的空隙，不與柱上數字相碰
+                d.text((x + GROUP_HALF + 4, base - int(100 * frac * 0.85) - 4), tag, font=font(15), fill=GRAY, anchor="lb")   # 放在第一區與第二區之間的空隙，不與柱上數字相碰
         pops = [p for p in r["pops"] if p is not None]
         peak = max(pops) if pops else None
         for j, (p, tag) in enumerate(zip(r["pops"], "早中晚")):
-            bx = x - 54 + j * 54
+            bx = x - BAR_STEP + j * BAR_STEP     # 早中晚三條緊靠成一組（間隙 4px），組與組之間留白
             h = 0 if p is None else int(p * 0.85)
             # P1-4：最高的那格用深藍＋「最高」小標；其餘維持原色。
             is_peak = p is not None and peak is not None and p == peak and len(set(pops)) > 1   # 三格一樣就不標「最高」
             if h:
-                d.rectangle([bx - 22, base - h, bx + 22, base], fill="#1747A6" if is_peak else BAR)
+                d.rectangle([bx - BAR_HALF, base - h, bx + BAR_HALF, base], fill="#1747A6" if is_peak else BAR)
             # P1-4：數字 22pt 灰色 → 26pt 深色。
-            d.text((bx, base - h - 16), "–" if p is None else f"{p}", font=font(26), fill=INK2, anchor="mm")
+            d.text((bx, base - h - 16), "–" if p is None else f"{p}", font=font(24, "Bold"), fill=INK2, anchor="mm")
             if is_peak and h:
                 ly, lfill = peak_label(h, base)
                 d.text((bx, ly), "最高", font=font(20, "Bold"), fill=lfill, anchor="mm")
-            d.ellipse([bx - 20, base + 10, bx + 20, base + 50], fill=RED)
+            d.ellipse([bx - 20, base + 10, bx + 20, base + 50], fill=RED)   # 直徑 40 < 間距 46，不相碰
             d.text((bx, base + 29), tag, font=font(25, "Bold"), fill="#FFFFFF", anchor="mm")
-        d.line([x - 82, base + 2, x + 82, base + 2], fill="#A9AFB3", width=3)
+        d.line([x - GROUP_HALF, base + 2, x + GROUP_HALF, base + 2], fill="#A9AFB3", width=3)
         d.text((x, 1164 + UP + shift), phrase(r), font=font(40), fill=INK2, anchor="mm")
         temp = "–" if r["lo"] is None else f"{r['lo']}-{r['hi']}°"
         d.text((x, 1218 + UP + shift), temp, font=font(42), fill=INK2, anchor="mm")

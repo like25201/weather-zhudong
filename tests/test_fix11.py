@@ -86,3 +86,12 @@ class Judge(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BarLayout(unittest.TestCase):
+    def test_bars_grouped_tight(self):
+        import morning
+        gap = morning.BAR_STEP - 2 * morning.BAR_HALF
+        self.assertTrue(2 <= gap <= 6)                                   # 三條靠攏
+        self.assertGreater(1080 / 5 - 2 * morning.GROUP_HALF, 50)        # 組與組之間留白
+        self.assertGreaterEqual(morning.BAR_STEP, 40)                    # 圓形早中晚標（直徑 40）不相碰
