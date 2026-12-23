@@ -82,15 +82,10 @@ def taipei_lows(weekly):
 
 
 def cold_wording(taipei_low):
-    """標題／預警用的講法。中正區預報是代理值：落在分級門檻 ±1°C 內不下定論（門檻相距 2°，所以只有 <9° 直接寫寒流）。"""
+    """氣象署分級（臺北日最低溫）：大陸冷氣團 >12–14、強烈 >10–12、寒流 ≤10。
+    這裡用預報值，所以一律寫「預報達…」，不寫成已實測。"""
     lvl = cold_level(taipei_low)
-    if lvl is None:
-        return None
-    lo = _num(taipei_low)
-    for limit, name in COLD_LEVELS:          # 由冷到暖取第一個 ±1°C 內的門檻
-        if abs(lo - limit) <= 1:
-            return f"有機會{name}" if name == "寒流" else f"接近{name}"
-    return lvl
+    return None if lvl is None else f"預報達{lvl}"
 
 
 def cold_clause(taipei, date):
