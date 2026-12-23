@@ -77,8 +77,16 @@ def cold_level(taipei_low):
 
 
 def taipei_lows(weekly):
-    """台北（中正區）一週預報（fetch.town_forecast 格式）→ {日期: 當日最低溫}；沒有資料回 {}。"""
-    return {d["date"]: d["lo"] for d in daily_series(weekly) if d.get("lo") is not None}
+    """台北（中正區）一週預報（fetch.town_forecast 格式）→ {日期: 低溫}；沒有資料回 {}。
+    低溫依時段「結束時間」歸日：18:00→翌日 06:00 算翌日清晨（只影響冷空氣分級，其他顯示不變）。"""
+    lows = {}
+    for r in (weekly or {}).get("最低溫度", []):
+        t, end = r.get("t") or "", r.get("end") or ""
+        date = end[:10] if len(end) >= 16 and end[11:16] != "00:00" else t[:10]
+        v = _num(r.get("MinTemperature"))
+        if len(date) == 10 and v is not None:
+            lows[date] = v if date not in lows else min(lows[date], v)
+    return lows
 
 
 def cold_wording(taipei_low):

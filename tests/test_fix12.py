@@ -209,5 +209,13 @@ class ColdWording(unittest.TestCase):
             self.assertEqual(w(lo), want, lo)
 
 
+class TaipeiLowDate(unittest.TestCase):
+    def test_overnight_low_belongs_to_next_morning(self):
+        rows = [{"t": "2026-12-25T06:00:00+08:00", "end": "2026-12-25T18:00:00+08:00", "MinTemperature": "14"},
+                {"t": "2026-12-25T18:00:00+08:00", "end": "2026-12-26T06:00:00+08:00", "MinTemperature": "10"},
+                {"t": "2026-12-26T06:00:00+08:00", "end": "2026-12-26T18:00:00+08:00", "MinTemperature": "11"}]
+        self.assertEqual(insights.taipei_lows({"最低溫度": rows}), {"2026-12-25": 14, "2026-12-26": 10})
+
+
 if __name__ == "__main__":
     unittest.main()
