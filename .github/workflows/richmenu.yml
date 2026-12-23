@@ -1,0 +1,17 @@
+name: richmenu
+on:
+  workflow_dispatch:        # 只能手動按，不會自動跑
+permissions:
+  contents: read
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python scripts/richmenu.py --create --image richmenu/menu.png --set-default
+        env:
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_TOKEN }}

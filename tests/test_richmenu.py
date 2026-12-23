@@ -16,14 +16,13 @@ class RichMenuTest(unittest.TestCase):
         self.assertEqual(m["name"], "竹東天氣")
         self.assertEqual(m["chatBarText"], "天氣看板")
         labels = [a["action"]["label"] for a in m["areas"]]
-        self.assertEqual(labels, ["天氣看板", "聯繫秘書", "切換舊版"])
+        self.assertEqual(labels, ["天氣看板", "降雨預報", "氣象署"])
         # 三格等寬、鋪滿、不重疊
         self.assertEqual([a["bounds"]["x"] for a in m["areas"]], [0, 833, 1666])
         self.assertEqual(sum(a["bounds"]["width"] for a in m["areas"]), 2500)
-        # 天氣看板開本站；另外兩個不憑空編 LINE 連結，用 message 動作
-        self.assertEqual(m["areas"][0]["action"], {"type": "uri", "uri": rm.SITE_URL, "label": "天氣看板"})
-        self.assertEqual(m["areas"][1]["action"]["type"], "message")
-        self.assertEqual(m["areas"][2]["action"]["type"], "message")
+        # 三格都是開網頁
+        self.assertEqual([x["action"]["uri"] for x in m["areas"]],
+                         [rm.SITE_URL, rm.SITE_URL + "#rain", rm.CWA_URL])
 
     def test_custom_site_url(self):
         m = rm.build_rich_menu("https://example.invalid/")

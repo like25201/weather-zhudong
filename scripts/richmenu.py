@@ -7,9 +7,8 @@
 --create 才真的呼叫 LINE Messaging API，token 只從環境變數
 LINE_CHANNEL_ACCESS_TOKEN 讀取，絕不寫進任何檔案。
 
-程式本身完成不了 P2-3：Liu 還要（1）在 GitHub Actions secrets 設
-LINE_CHANNEL_ACCESS_TOKEN；（2）到 LINE Official Account Manager 做一次手動設定
-（上傳選單圖片、設為預設選單）。確切步驟見本包 README §P2-3。
+建立方式：GitHub → Actions → richmenu → Run workflow（.github/workflows/richmenu.yml，
+沿用既有 secret LINE_TOKEN；手動觸發才會跑）。
 """
 import argparse, json, os, sys, urllib.error, urllib.request
 
@@ -17,13 +16,12 @@ SITE_URL = "https://like25201.github.io/weather-zhudong/"
 MENU_W, MENU_H = 2500, 1686          # LINE rich menu 圖片尺寸
 API = "https://api.line.me/v2/bot"
 
-# 圖 5 底部列的三個按鈕，改用本站自己的 wording／連結：
-# 天氣看板 → 開本站；聯繫秘書／切換舊版 → 傳訊息給官方帳號（由後端／管理員接手），
-# 不憑空編一個 LINE 連結。
+# 三格都是開網頁：聊天室裡沒有 webhook，傳訊息類按鈕按了不會有回應，所以不放。
+CWA_URL = "https://www.cwa.gov.tw/"
 BUTTONS = [
     {"label": "天氣看板", "action": {"type": "uri", "uri": SITE_URL}},
-    {"label": "聯繫秘書", "action": {"type": "message", "text": "聯繫秘書"}},
-    {"label": "切換舊版", "action": {"type": "message", "text": "切換舊版"}},
+    {"label": "降雨預報", "action": {"type": "uri", "uri": SITE_URL + "#rain"}},
+    {"label": "氣象署", "action": {"type": "uri", "uri": CWA_URL}},
 ]
 
 
@@ -33,8 +31,7 @@ def build_rich_menu(site_url=SITE_URL, chat_bar_text="天氣看板"):
     areas, x = [], 0
     for btn, w in zip(BUTTONS, widths):
         action = dict(btn["action"])
-        if action["type"] == "uri":
-            action["uri"] = site_url
+        action["uri"] = action["uri"].replace(SITE_URL, site_url)
         areas.append({"bounds": {"x": x, "y": 0, "width": w, "height": MENU_H},
                       "action": {**action, "label": btn["label"]}})
         x += w

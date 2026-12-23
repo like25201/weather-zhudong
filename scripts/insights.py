@@ -81,11 +81,23 @@ def taipei_lows(weekly):
     return {d["date"]: d["lo"] for d in daily_series(weekly) if d.get("lo") is not None}
 
 
+def cold_wording(taipei_low):
+    """標題／預警用的講法。中正區預報是代理值：落在分級門檻 ±1°C 內不下定論（門檻相距 2°，所以只有 <9° 直接寫寒流）。"""
+    lvl = cold_level(taipei_low)
+    if lvl is None:
+        return None
+    lo = _num(taipei_low)
+    for limit, name in COLD_LEVELS:          # 由冷到暖取第一個 ±1°C 內的門檻
+        if abs(lo - limit) <= 1:
+            return f"有機會{name}" if name == "寒流" else f"接近{name}"
+    return lvl
+
+
 def cold_clause(taipei, date):
-    """「台北低溫 N°（等級）」；該日沒有台北資料或沒達 14° 回 None。"""
+    """「台北低溫 N°（講法）」；該日沒有台北資料或沒達 14° 回 None。"""
     lo = (taipei or {}).get(date)
-    lvl = cold_level(lo)
-    return None if lvl is None else f"台北低溫 {lo:g}°（{lvl}）"
+    word = cold_wording(lo)
+    return None if word is None else f"台北低溫 {lo:g}°（{word}）"
 
 
 def _day_after(iso):

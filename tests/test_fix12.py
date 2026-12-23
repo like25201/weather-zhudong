@@ -43,7 +43,7 @@ class Headline(unittest.TestCase):
     def test_grade_attached_to_cooling_clause(self):
         h = insights.headline([reg(17, 24)], None, "", scope="竹東", days=self.days, today_iso="2026-12-23",
                               taipei={"2026-12-24": 11.0})
-        self.assertIn("明天明顯轉涼，竹東高溫降約 7°，台北低溫 11°（強烈大陸冷氣團）", h)
+        self.assertIn("明天明顯轉涼，竹東高溫降約 7°，台北低溫 11°（有機會寒流）", h)
 
     def test_no_taipei_only_says_cooling_no_grade(self):
         h = insights.headline([reg(17, 24)], None, "", scope="竹東", days=self.days, today_iso="2026-12-23")
@@ -66,7 +66,7 @@ class Headline(unittest.TestCase):
         days = [day("2026-12-23", 12, 17), day("2026-12-24", 9, 16)]
         h = insights.headline([reg(12, 17)], None, "", scope="竹東", days=days, today_iso="2026-12-23",
                               taipei={"2026-12-23": 13.0, "2026-12-24": 9.0})
-        self.assertIn("明天台北低溫 9°（寒流）", h)       # 今天 13、明天 9：取較低的那天
+        self.assertIn("明天台北低溫 9°（有機會寒流）", h)       # 今天 13、明天 9：取較低的那天
 
 
 class Warning(unittest.TestCase):
@@ -75,7 +75,7 @@ class Warning(unittest.TestCase):
     def test_grade_in_warning(self):
         w = insights.early_warning(self.days, taipei={"2026-12-24": 10.0})
         self.assertIsNotNone(w)
-        self.assertIn("台北低溫 10°（寒流）", w["text"])
+        self.assertIn("台北低溫 10°（有機會寒流）", w["text"])
         self.assertIn("低溫約 13°", w["text"])               # 竹東低溫只寫當地溫度
         self.assertIn("注意保暖", w["text"])
 
@@ -89,7 +89,7 @@ class Warning(unittest.TestCase):
         days = [day("2026-12-23", 18, 24), day("2026-12-24", 17, 23), day("2026-12-25", 17, 23)]
         self.assertIsNone(insights.early_warning(days))
         w = insights.early_warning(days, taipei={"2026-12-24": 14.0})
-        self.assertIn("台北低溫 14°（大陸冷氣團）", w["text"])
+        self.assertIn("台北低溫 14°（接近大陸冷氣團）", w["text"])
         self.assertIsNone(insights.early_warning(days, taipei={"2026-12-24": 14.1}))
 
 
@@ -107,7 +107,7 @@ class TaipeiSource(unittest.TestCase):
                   "最高溫度": [{"t": "2026-12-23T06:00:00+08:00", "MaxTemperature": "24"}, {"t": "2026-12-24T06:00:00+08:00", "MaxTemperature": "17"}]}
         tp = {"最低溫度": [{"t": "2026-12-24T06:00:00+08:00", "MinTemperature": "11"}]}
         out = fetch.town_insights(weekly, None, tp)
-        self.assertIn("台北低溫 11°（強烈大陸冷氣團）", out["headline"])
+        self.assertIn("台北低溫 11°（有機會寒流）", out["headline"])
         self.assertNotIn("台北", fetch.town_insights(weekly, None, None)["headline"])
         self.assertEqual(fetch._fresh_data({"ok": True, "stale": True, "data": tp}), None)
         self.assertEqual(fetch._fresh_data({"ok": False, "data": None}), None)
@@ -159,7 +159,7 @@ class Regression(unittest.TestCase):
     def test_headline_not_truncated_with_cold_clause(self):
         from PIL import Image, ImageDraw
         d = ImageDraw.Draw(Image.new("RGB", (1080, 10)))
-        text = ("東北季風影響；竹東稍涼，17-24°；明天明顯轉涼，竹東高溫降約 7°，台北低溫 11°（強烈大陸冷氣團）。"
+        text = ("東北季風影響；竹東稍涼，17-24°；明天明顯轉涼，竹東高溫降約 7°，台北低溫 11°（有機會寒流）。"
                 "今日最大雨量約 30mm（東北部）・雨勢：多")
         size, lines = morning.fit_headline(d, text)
         self.assertGreaterEqual(size, 20)
@@ -199,6 +199,15 @@ class Regression(unittest.TestCase):
         for (a, b), (c, d_) in zip(runs, runs[1:]):
             self.assertLessEqual(c - b - 1, 6)
         self.assertLessEqual(runs[-1][1] - runs[0][0] + 1, 2 * morning.GROUP_HALF)
+
+
+class ColdWording(unittest.TestCase):
+    def test_near_threshold_is_conservative(self):
+        w = insights.cold_wording
+        for lo, want in [(8.9, "寒流"), (9, "有機會寒流"), (11, "有機會寒流"), (11.1, "接近強烈大陸冷氣團"),
+                         (13, "接近強烈大陸冷氣團"), (13.1, "接近大陸冷氣團"), (14, "接近大陸冷氣團"),
+                         (14.1, None), (None, None)]:
+            self.assertEqual(w(lo), want, lo)
 
 
 if __name__ == "__main__":
