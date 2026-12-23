@@ -15,6 +15,7 @@ import argparse, json, os, sys, urllib.error, urllib.request
 SITE_URL = "https://like25201.github.io/weather-zhudong/"
 MENU_W, MENU_H = 2500, 1686          # LINE rich menu 圖片尺寸
 API = "https://api.line.me/v2/bot"
+DATA_API = "https://api-data.line.me/v2/bot"   # 上傳圖片要用這個網域，用 API 會回 404
 
 # 三格都是開網頁：聊天室裡沒有 webhook，傳訊息類按鈕按了不會有回應，所以不放。
 CWA_URL = "https://www.cwa.gov.tw/"
@@ -147,7 +148,7 @@ def create_rich_menu(token, menu, image_path=None, set_default=False, opener=url
             body = f.read()
         if not body.startswith(b"\x89PNG"):
             raise ValueError("選單圖必須是 PNG")
-        req = urllib.request.Request(f"{API}/richmenu/{menu_id}/content", method="POST", data=body,
+        req = urllib.request.Request(f"{DATA_API}/richmenu/{menu_id}/content", method="POST", data=body,
                                      headers={"Authorization": f"Bearer {token}", "Content-Type": "image/png"})
         try:
             with opener(req, timeout=30) as r:

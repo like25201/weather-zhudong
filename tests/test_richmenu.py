@@ -109,6 +109,7 @@ class CreateWithFakeOpener(unittest.TestCase):
         self.assertEqual(len(seen), 3)   # 建立、上傳圖、設預設
         self.assertTrue(all(r.headers.get("Authorization") == "Bearer DUMMY-TOKEN-FOR-TEST" for r in seen))
         self.assertIn("/user/all/richmenu/richmenu-123", seen[-1].full_url)
+        self.assertEqual(seen[1].full_url, "https://api-data.line.me/v2/bot/richmenu/richmenu-123/content")
 
     def test_create_without_token_env_is_cli_error_not_crash(self):
         r = subprocess.run([sys.executable, SCRIPT, "--create", "--image", "nope.png"],
