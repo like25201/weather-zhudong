@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 BASE = "https://opendata.cwa.gov.tw/api/v1/rest/datastore/"
 TPE = timezone(timedelta(hours=8))
 TOWN = "竹東鎮"
+TAIPEI_TOWN = "中正區"      # 冷空氣分級的「台北」＝臺北市中正區預報（臺北測站所在區）
 HOME = (24.736, 121.090)  # 竹東鎮中心概略座標
 
 
@@ -159,17 +160,18 @@ def elements(loc):
     return out
 
 
-def town_forecast(records):
-    """回傳竹東鎮的 elements()。"""
+def town_forecast(records, town=None):
+    """回傳指定鄉鎮（預設竹東鎮）的 elements()。"""
+    town = town or TOWN
     for group in records.get("Locations", []):
         for loc in group.get("Location", []):
-            if loc.get("LocationName") != TOWN:
+            if loc.get("LocationName") != town:
                 continue
             found = elements(loc)
             if not found:
                 raise ValueError("預報沒有任何要素")
             return found
-    raise ValueError("找不到竹東鎮")
+    raise ValueError(f"找不到{town}")
 
 
 def fix_point(f, forecast=False):
@@ -481,7 +483,14 @@ def qpf_public_3h(outdir, get=download_meta, budget=60, clock=time.monotonic, no
                        now_fn or (lambda: datetime.now(timezone.utc)))
 
 
-def town_insights(weekly, hourly=None):
+def _fresh_data(sec):
+    """台北預報段落：本輪抓到（ok 且不是沿用舊資料）才用；舊資料不拿來定冷空氣等級。"""
+    if isinstance(sec, dict) and sec.get("ok") and not sec.get("stale"):
+        return sec.get("data")
+    return None
+
+
+def town_insights(weekly, hourly=None, taipei_weekly=None):
     """竹東一句話結論＋提前預警（規則式，insights.py）。估不到回空 dict，不擋部署。"""
     import insights
     days = insights.daily_series(weekly)
@@ -503,8 +512,9 @@ def town_insights(weekly, hourly=None):
         v = insights._num(r.get("ProbabilityOfPrecipitation"))
         if v is not None and r.get("t"):
             fallback[r["t"][:10]] = max(v, fallback.get(r["t"][:10], 0))
-    warn = insights.early_warning(days, county_pops=fallback)
-    return {"headline": insights.headline(regs, tomorrow, scope="竹東", days=days, today_iso=days[0]["date"] if days else None),
+    tp = insights.taipei_lows(taipei_weekly) if taipei_weekly else {}
+    warn = insights.early_warning(days, county_pops=fallback, taipei=tp)
+    return {"headline": insights.headline(regs, tomorrow, scope="竹東", days=days, today_iso=days[0]["date"] if days else None, taipei=tp),
             "warning": warn["text"] if warn else None,
             "warning_items": warn["items"] if warn else [],
             "days": [{**d, "wx": d["wx"][:2]} for d in days[:7]]}
@@ -529,14 +539,17 @@ def build(fetch):
         ("typhoon.json", "typhoon"): (lambda: typhoons(fetch("W-C0034-005", None)), None),
         ("forecast.json", "hourly"): (lambda: town_forecast(fetch("F-D0047-009", {"LocationName": TOWN})), "F-D0047-009"),
         ("forecast.json", "weekly"): (lambda: town_forecast(fetch("F-D0047-011", {"LocationName": TOWN})), "F-D0047-011"),
+        # 冷空氣分級用：臺北市（F-D0047-063 一週）中正區（臺北測站所在區）預報低溫；抓不到只少分級，不擋部署
+        ("forecast.json", "taipei"): (lambda: town_forecast(fetch("F-D0047-063", {"LocationName": TAIPEI_TOWN}), TAIPEI_TOWN), "F-D0047-063"),
     }
-    with ThreadPoolExecutor(max_workers=5) as ex:
+    with ThreadPoolExecutor(max_workers=6) as ex:
         done = dict(zip(jobs, ex.map(lambda j: section(j[0], j[1]), jobs.values())))
     return {
         "obs.json": {"weather": done[("obs.json", "weather")], "rain": done[("obs.json", "rain")]},
         "typhoon.json": {"typhoon": done[("typhoon.json", "typhoon")]},
         "forecast.json": {"town": TOWN, "hourly": done[("forecast.json", "hourly")],
-                          "weekly": done[("forecast.json", "weekly")]},
+                          "weekly": done[("forecast.json", "weekly")],
+                          "taipei": done[("forecast.json", "taipei")]},
     }
 
 
@@ -573,7 +586,7 @@ def main(outdir="site/data", prevdir=None):
     # 一句話結論：直接用已抓到的一週預報算，不多打一次 API；失敗只少一張卡。
     weekly_sec = files["forecast.json"].get("weekly") or {}
     files["forecast.json"]["insights"] = (
-        section(lambda: town_insights(weekly_sec["data"], (files["forecast.json"].get("hourly") or {}).get("data"))) if weekly_sec.get("ok")
+        section(lambda: town_insights(weekly_sec["data"], (files["forecast.json"].get("hourly") or {}).get("data"), _fresh_data(files["forecast.json"].get("taipei")))) if weekly_sec.get("ok")
         else {"ok": False, "fetched": now(), "error": "一週預報失敗", "data": None})
     os.makedirs(outdir, exist_ok=True)
     ok = total = 0

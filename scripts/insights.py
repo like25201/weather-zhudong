@@ -31,7 +31,11 @@ def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
     damp = rh is not None and rh >= 80
     lo = hi if lo is None else lo
     if lo <= 14 or hi <= 18:
-        return "濕冷" if (wet or damp) else "偏冷"
+        # 2026-12-23 分化：濕（雨或相對濕度 ≥80%）→ 濕冷；乾且低溫 ≤12°、日夜溫差 ≥5° → 夜晨寒冷
+        # （冷集中在夜間到清晨，白天回升）；其餘乾冷。五區資料不同就會寫出不同詞，不硬套同一個。
+        if wet or damp:
+            return "濕冷"
+        return "夜晨寒冷" if (lo <= 12 and hi - lo >= 5) else "乾冷"
     if lo <= 17:
         if pop >= 60:
             return "濕冷"
@@ -55,6 +59,41 @@ def region_phrase(r):
 
 
 DROP_MIN = 4          # 高溫降幅達這個值才算「轉涼」；結論行與預警共用
+
+# 冷空氣強度分級（2026-12-23 Liu 拍板）：只看氣象署「台北」預報低溫（臺北市中正區一週預報的當日最低溫），
+# 竹東／竹苗低溫只寫當地溫度、不拿來定級。≤10 寒流；>10–12 強烈大陸冷氣團；>12–14 大陸冷氣團；>14 不定級。
+COLD_LEVELS = ((10, "寒流"), (12, "強烈大陸冷氣團"), (14, "大陸冷氣團"))
+
+
+def cold_level(taipei_low):
+    """台北預報低溫 → 冷空氣等級名稱；沒有資料或 >14° 回 None（不猜等級）。邊界含等號：10.0 寒流、12.0 強烈、14.0 大陸冷氣團。"""
+    lo = _num(taipei_low)
+    if lo is None:
+        return None
+    for limit, name in COLD_LEVELS:
+        if lo <= limit:
+            return name
+    return None
+
+
+def taipei_lows(weekly):
+    """台北（中正區）一週預報（fetch.town_forecast 格式）→ {日期: 當日最低溫}；沒有資料回 {}。"""
+    return {d["date"]: d["lo"] for d in daily_series(weekly) if d.get("lo") is not None}
+
+
+def cold_clause(taipei, date):
+    """「台北低溫 N°（等級）」；該日沒有台北資料或沒達 14° 回 None。"""
+    lo = (taipei or {}).get(date)
+    lvl = cold_level(lo)
+    return None if lvl is None else f"台北低溫 {lo:g}°（{lvl}）"
+
+
+def _day_after(iso):
+    from datetime import date, timedelta
+    try:
+        return (date.fromisoformat(iso) + timedelta(days=1)).isoformat()
+    except (TypeError, ValueError):
+        return None
 
 
 def high_drop(prev, cur):
@@ -100,7 +139,7 @@ def pop_peak(pops):
     return top, "／".join(POP_SLOTS[i] for i, p in got if p == top)
 
 
-def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today_iso=None):
+def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today_iso=None, taipei=None):
     """一句話結論。today/tomorrow: 五區 regs（morning.regions 格式）。
 
     規則：概況文字含鋒面/東北季風就點名；竹苗與北桃降雨機率、溫度
@@ -129,11 +168,22 @@ def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today
         parts.append(f"{scope}{phrase}，{home['lo']}-{home['hi']}°")
     # 降幅只看竹東鄉鎮日資料（與提前預警同一函式、同一口徑）；沒有就不寫，不拿縣市區域值湊
     drop = tomorrow_drop(days, today_iso)
+    nxt = _day_after(today_iso)
+    tom_cold = cold_clause(taipei, nxt) if nxt else None
+    cold_done = False
     if drop is not None:
         if drop >= DROP_MIN:
-            parts.append(f"明天明顯轉涼，竹東高溫降約 {drop}°")
+            parts.append(f"明天明顯轉涼，竹東高溫降約 {drop}°" + (f"，{tom_cold}" if tom_cold else ""))
+            cold_done = True
         elif drop <= -DROP_MIN:
             parts.append(f"明天回暖，竹東高溫升約 {-drop}°")
+    if not cold_done:
+        # 沒有「明顯轉涼」句時，台北低溫達等級仍要點出（冷空氣已在或持續）：今天與明天取低的那天
+        cands = [(taipei[d], lab, d) for lab, d in (("今天", today_iso), ("明天", nxt))
+                 if d and cold_level((taipei or {}).get(d)) and _num(taipei[d]) is not None]
+        if cands:
+            _, lab, d = min(cands)
+            parts.append(f"{lab}{cold_clause(taipei, d)}")
     return "；".join(parts) + "。"
 
 
@@ -197,7 +247,7 @@ def outlook_trigger(days):
     return bool(reasons), reasons
 
 
-def early_warning(days, today=None, county_pops=None):
+def early_warning(days, today=None, county_pops=None, taipei=None):
     """提前 2-3 天預警文字；無明顯事件回 None。
 
     事件：未來 1-3 天低溫 <=15°、單日高溫降 >=4°、降雨機率 >=60%
@@ -227,6 +277,11 @@ def early_warning(days, today=None, county_pops=None):
             tags.append(f"高溫降約 {drop}°")
             if "注意保暖" not in advice:
                 advice.append("留意降溫、適時添衣")
+        tc = cold_clause(taipei, cur.get("date"))      # 冷空氣等級只看台北預報低溫；沒資料就不寫等級
+        if tc:
+            tags.append(tc)
+            if "注意保暖" not in advice:
+                advice.insert(0, "注意保暖")
         cpop = pop_of(cur)
         if cpop is not None and cpop >= 60 and cpop - base_pop >= 30:
             tags.append(f"降雨機率升至 {round(cpop)}%")

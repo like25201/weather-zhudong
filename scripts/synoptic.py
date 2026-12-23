@@ -57,65 +57,124 @@ def monsoon(stations):
     return len(hit), len(grp), mean, (g["gust"] if g else None), (g["name"] if g else None)
 
 
-def front_timing(hourly, now, front_word):
-    """竹東預報：未來 24 小時內風向轉偏北、氣溫回落的時間；雨勢減弱時間。回 (轉向句, 離開句)，沒有就 None。"""
-    def series(name, key):
-        out = []
-        for r in (hourly or {}).get(name, []):
-            try:
-                out.append((datetime.fromisoformat(r["t"]), r.get(key)))
-            except (KeyError, TypeError, ValueError):
-                pass
-        return sorted(out)
-    dirs = [(t, wind_deg(v)) for t, v in series("風向", "WindDirection") if t >= now - timedelta(hours=1)]
-    dirs = [(t, d) for t, d in dirs if d is not None and t <= now + timedelta(hours=24)]
-    temps = [(t, float(v)) for t, v in series("溫度", "Temperature") if v is not None]
-    shift = None
-    if len(dirs) >= 3 and not northerly(dirs[0][1]):
-        for t, d in dirs[1:]:
-            if northerly(d):
-                shift = t
-                break
-    cool = None
-    if shift:
-        before = [v for t, v in temps if t <= shift]
-        after = [v for t, v in temps if shift < t <= shift + timedelta(hours=6)]
-        if before and after and before[-1] - min(after) >= 2:
-            cool = round(before[-1] - min(after))
-    shift_text = None
-    if shift:
-        shift_text = f"竹東預報{hour_word(shift)}風向轉偏北" + (f"、氣溫約降 {cool}°" if cool else "") + (f"，{front_word}預估此時通過" if front_word else "，冷空氣預估此時抵達")
-    pops = [(t, v) for t, v in series("3小時降雨機率", "ProbabilityOfPrecipitation") if t >= now - timedelta(hours=3)]
-    leave = None
-    nums = [(t, float(v)) for t, v in pops if v not in (None, "-")]
-    peak = max((i for i, (t, v) in enumerate(nums) if v >= 60), default=None)
-    if peak is not None and peak + 1 < len(nums) and nums[peak + 1][1] <= 30:
-        leave = f"雨區預估{hour_word(nums[peak + 1][0])}後減弱"
-    return shift_text, leave
-
-
-def judge(stations, hourly, overview, now, obs_time=None):
-    """回傳判讀句清單。測站資料超過 2 小時沒更新就不講氣壓與風；每句都要有資料才出現。"""
+def _series(hourly, name, key):
     out = []
-    fresh = bool(stations) and obs_time is not None and now - obs_time <= STALE   # 不知道抓取時間就不當現況
-    text = overview or ""
-    front_word = "鋒面" if "鋒面" in text else ""
+    for r in (hourly or {}).get(name, []):
+        try:
+            out.append((datetime.fromisoformat(r["t"]), r.get(key), r.get("end")))
+        except (KeyError, TypeError, ValueError):
+            pass
+    return sorted(out, key=lambda x: x[0])
+
+
+def _f(v):
+    try:
+        return None if v in (None, "-", "") else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _hr(t):
+    return f"{t.hour:02d}"
+
+
+def forecast_facts(hourly, now, horizon=24):
+    """竹東逐時預報 → 判讀要用的事實（都限未來 horizon 小時內）：風向轉折、升降溫、降雨時間窗、濕度、天氣。"""
+    end = now + timedelta(hours=horizon)
+    dirs = [(t, wind_deg(v)) for t, v, _ in _series(hourly, "風向", "WindDirection") if now - timedelta(hours=1) <= t <= end]
+    dirs = [(t, d) for t, d in dirs if d is not None]
+    temps = [(t, _f(v)) for t, v, _ in _series(hourly, "溫度", "Temperature") if now - timedelta(hours=1) <= t <= end]
+    temps = [(t, v) for t, v in temps if v is not None]
+    pops = []
+    for t, v, e in _series(hourly, "3小時降雨機率", "ProbabilityOfPrecipitation"):
+        v = _f(v)
+        if v is None:
+            continue
+        te = datetime.fromisoformat(e) if e else t + timedelta(hours=3)
+        if te > now and t <= end:
+            pops.append((t, te, v))
+    rhs = [_f(v) for t, v, _ in _series(hourly, "相對濕度", "RelativeHumidity") if now <= t <= now + timedelta(hours=12)]
+    rhs = [v for v in rhs if v is not None]
+    wxs = [str(v) for t, v, _ in _series(hourly, "天氣現象", "Weather") if v and now - timedelta(hours=3) <= t <= now + timedelta(hours=12)]
+    f = {"temps": temps, "dirs": dirs, "pops": pops, "rh": (sum(rhs) / len(rhs)) if rhs else None, "wx": wxs}
+    # 風向由非偏北轉偏北（鋒面／冷空氣前緣）與由偏北轉東～南（高壓東移）
+    f["to_north"] = next((t for t, d in dirs[1:] if northerly(d) and not northerly(dirs[0][1])), None) if len(dirs) >= 3 else None
+    f["to_east"] = next((t for t, d in dirs[1:] if 100 < d <= 225 and northerly(dirs[0][1])), None) if len(dirs) >= 3 else None
+    return f
+
+
+def sentence_high(hp, mon, f):
+    """1 冷高壓：東移回暖優先於偏強（同一時刻兩者互斥）。"""
+    t = f.get("to_east")
+    if t is not None and (mon or (hp is not None and hp >= HP_MID)):
+        before = [v for tt, v in f["temps"] if tt < t]
+        after = [v for tt, v in f["temps"] if t <= tt <= t + timedelta(hours=9)]
+        if before and after and max(after) - before[-1] >= 3:
+            d = next(d for tt, d in f["dirs"] if tt == t)
+            return f"高壓東移回暖：{hour_word(t)}風向轉{bearing_name(d)}，升溫 {round(max(after) - before[-1])}°"
+        return None
+    if hp is not None and hp >= HP_STRONG and mon:
+        return f"冷高壓偏強：氣壓 {hp:.0f} hPa、{bearing_name(mon[2])}風"
+    return None
+
+
+def sentence_front(overview, f, now):
+    """2 鋒面通過：概況沒提「鋒面」不講。時間窗取降雨機率 ≥50% 的連續時段；沒有就用風向轉北時刻。"""
+    if "鋒面" not in (overview or ""):
+        return None
+    wet = [(a, b, p) for a, b, p in f["pops"] if p >= 50]
+    shift = f.get("to_north")
+    drop = None
+    if shift:
+        before = [v for t, v in f["temps"] if t < shift]
+        after = [v for t, v in f["temps"] if shift <= t <= shift + timedelta(hours=6)]
+        if before and after and before[-1] - min(after) >= 2:
+            drop = round(before[-1] - min(after))
+    if wet:
+        a, b = wet[0][0], wet[0][1]
+        for x, y, _ in wet[1:]:
+            if x <= b:
+                b = max(b, y)
+        peak = max(p for _, _, p in wet)
+        extra = "、風向轉北" if shift and a - timedelta(hours=3) <= shift <= b else ""
+        return f"鋒面通過轉濕冷：{_hr(max(a, now))}–{_hr(b)} 時，降雨機率 {peak:.0f}%{extra}"
+    if shift and drop:
+        return f"鋒面通過轉冷：{_hr(shift)} 時前後風向轉北，降溫 {drop}°"
+    return None
+
+
+def sentence_windward(mon, windward_pop, label="北桃"):
+    """3 東北季風迎風面短暫雨：偏北風測站比例達標、平均風向落在東北（10–80°），迎風面降雨機率 30–69%。"""
+    if not mon or windward_pop is None or not (10 <= mon[2] <= 80):
+        return None
+    if 30 <= windward_pop < 70:
+        return f"東北季風迎風面短暫雨：{label}降雨機率 {windward_pop:.0f}%、{mon[0]} 站偏北風"
+    return None
+
+
+def sentence_dry(f, skip):
+    """4 乾冷轉晴：未來 12 小時降雨機率 ≤20%、平均濕度 ≤75%、24 小時內最低溫 ≤16°（竹東本地值）、預報有晴。"""
+    if skip or not f["pops"] or f["rh"] is None or not f["temps"]:
+        return None
+    p12 = max(p for a, b, p in f["pops"] if a <= (f["pops"][0][0] + timedelta(hours=9)))
+    lo = min(v for _, v in f["temps"])
+    if p12 <= 20 and f["rh"] <= 75 and lo <= 16 and any("晴" in w for w in f["wx"]):
+        return f"乾冷轉晴：降雨機率 {p12:.0f}%、濕度 {f['rh']:.0f}%、低溫 {lo:.0f}°"
+    return None
+
+
+def judge(stations, hourly, overview, now, obs_time=None, windward_pop=None):
+    """回傳判讀句清單（依優先順序）。測站資料超過 2 小時沒更新或抓取時間未知就不用氣壓與風；每句帶依據數字，沒依據不生成。"""
+    fresh = bool(stations) and obs_time is not None and now - obs_time <= STALE
     mon = monsoon(stations) if fresh else None
     hp = high_pressure(stations) if fresh else None
-    if hp is not None and hp >= HP_MID:
-        level = "偏強" if hp >= HP_STRONG else "中等"
-        pos = f"，風向反推約在台灣{bearing_name(mon[2] - 90)}方" if mon else ""
-        word = "冷氣團" if hp >= HP_STRONG and mon else "冷高壓"
-        out.append(f"{word}{level}（氣壓約 {hp:.0f} hPa）{pos}")
-    if mon:
-        k, n, _, gust, name = mon
-        s = f"東北季風影響：北東部 {k}/{n} 站吹偏北風"
-        if gust is not None and gust >= 10:
-            s += f"，{'強' if gust >= GUST_STRONG else ''}陣風最大 {gust:.0f} m/s"
-        out.append(s)
-    shift_text, leave = front_timing(hourly, now, front_word)
-    if shift_text:
-        out.append(shift_text)
-    if leave:
-        out.append(leave)
+    f = forecast_facts(hourly, now)
+    out = []
+    high = sentence_high(hp, mon, f)
+    front = sentence_front(overview, f, now)
+    wind = sentence_windward(mon, windward_pop)
+    dry = sentence_dry(f, skip=bool(front or wind))
+    for s in (high, front, wind, dry):
+        if s:
+            out.append(s)
     return out

@@ -127,6 +127,7 @@ INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", 
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
 UP = 130                                 # 上半部加高，讓雨量圖放大、地面圖下方放概況說明（4 行）
 BAR_STEP, BAR_HALF = 46, 21            # 長條中心間距／半寬：條寬 42、間隙 4，三條成一組
+JUDGE_PT, JUDGE_LINE = 24, 30            # 地面圖判讀字級／行高（≥ 分布圖柱上數字 24pt）
 GROUP_HALF = BAR_STEP + BAR_HALF + 6    # 一組的半寬（含刻度線／底線兩端）= 73
 SW = 680                                 # 左側（地面圖）寬度
 SURF_K = SW / 744                        # 相對舊版 744 寬的縮放
@@ -447,11 +448,11 @@ def peak_label(h, base):
     return base - h - 46, RED
 
 
-def draw_judgement(img, d, sentences, max_lines=4):
+def draw_judgement(img, d, sentences, max_lines=3):
     """地面圖底部的規則判讀面板。句子放不下就從尾端捨去，不截字。"""
     from PIL import Image, ImageDraw
-    f = font(17, "Bold")
-    title = "規則判讀，非人工（測站實測＋竹東預報，位置為風向粗估）"
+    f = font(JUDGE_PT, "Bold")      # 24pt Bold：與分布圖柱上數字同級（手機縮圖可讀）
+    title = "規則判讀，非人工（依測站氣壓風向＋竹東預報）"
     lines = []
     for s in sentences:
         lines += wrap(d, "・" + s, f, SW - 32, 99)
@@ -462,13 +463,13 @@ def draw_judgement(img, d, sentences, max_lines=4):
             lines += wrap(d, "・" + s, f, SW - 32, 99)
     if not lines:
         return
-    h = 30 + 23 * len(lines) + 6      # 4 行 128 px：面板頂端 ≥ 地面圖「台灣」標示下緣，不蓋它
+    h = 28 + JUDGE_LINE * len(lines) + 6      # 3 行 124 px：面板頂端 ≥ 地面圖「台灣」標示下緣（y≈505），不蓋它
     y0 = 84 + SURF_H - h
     layer = Image.new("RGB", (SW, h), "#FFFFFF")
     img.paste(layer, (0, y0), Image.new("L", (SW, h), 225))
-    d.text((16, y0 + 15), title, font=font(16, "Bold"), fill="#B23B2E", anchor="lm")
+    d.text((16, y0 + 15), title, font=font(19, "Bold"), fill="#B23B2E", anchor="lm")
     for i, ln in enumerate(lines):
-        d.text((16, y0 + 30 + 12 + 23 * i), ln, font=f, fill="#222831", anchor="lm")
+        d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
 
 
 def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None, judgement=None):
@@ -593,6 +594,17 @@ def baseline(state, now, regs):
     if state and state.get("regs_date") == today:
         return {"regs": state["regs"], "regs_date": today}
     return {"regs": [], "regs_date": None}
+
+
+def taipei_lows_from(fc):
+    """forecast.json 的台北（中正區）預報 → {日期: 低溫}。本輪沒抓到／沿用舊資料／格式不對都回 {}，不猜等級。"""
+    try:
+        sec = (fc or {}).get("taipei") or {}
+        if sec.get("ok") and not sec.get("stale") and sec.get("data"):
+            return insights.taipei_lows(sec["data"])
+    except Exception as e:
+        print("台北預報略過", type(e).__name__)
+    return {}
 
 
 def due(now):
@@ -770,7 +782,8 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     # 竹東鄉鎮一週預報（forecast.json）：結論行的高溫降幅與預警文字共用同一份日資料、同一函式
     fc_days = (((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("insights") or {})
                .get("data") or {}).get("days") or []
-    headline = insights.headline(regs, regions(t_sums), overview or "", days=fc_days, today_iso=now.date().isoformat())
+    tp_lows = taipei_lows_from(load(os.path.join(outdir, "forecast.json"), {}))
+    headline = insights.headline(regs, regions(t_sums), overview or "", days=fc_days, today_iso=now.date().isoformat(), taipei=tp_lows)
     if headline:
         extra["headline"] = headline
     # P1-2：雨勢摘要（圖色估計，僅供參考）。雨量圖檔不存在／讀不到就沒有摘要，早報照做。
@@ -786,7 +799,9 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
         fcw = load(os.path.join(outdir, "forecast.json"), {}) or {}
         obs_time = datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None
-        said = synoptic.judge(obs.get("data") or [], ((fcw.get("hourly") or {}).get("data")) or {}, overview or "", now, obs_time)
+        wpops = [p for r in regs if r["name"].startswith("北") for p in r["pops"] if p is not None]   # 東北季風迎風面＝北部（北、桃）
+        said = synoptic.judge(obs.get("data") or [], ((fcw.get("hourly") or {}).get("data")) or {}, overview or "", now, obs_time,
+                              windward_pop=max(wpops) if wpops else None)
         if said:
             extra["judgement"] = said
     except Exception as e:
@@ -822,7 +837,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         county_pops = {d["date"]: d["pop"] for d in dict(region_days).get("竹、苗", [])
                        if d.get("pop") is not None}
         if fc_days and county_pops:
-            w2 = insights.early_warning(fc_days, county_pops=county_pops)
+            w2 = insights.early_warning(fc_days, county_pops=county_pops, taipei=tp_lows)
             if w2:
                 warning, warning_items = w2["text"], w2["items"]
     except Exception:
