@@ -508,11 +508,16 @@ def draw_judgement(img, d, sentences):
         d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None):
+def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None, duration=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
     line = headline              # 雨量摘要不進結論行，rain_summary 只用來標主要降雨區
     head_size, head_lines = fit_headline(ImageDraw.Draw(Image.new("RGB", (1080, 10))), line) if line else (25, [])
+    if duration:                 # 低溫持續時間另起一行，字級跟結論行；太長就縮，不切字
+        probe = ImageDraw.Draw(Image.new("RGB", (1080, 10)))
+        while head_size > 20 and probe.textlength(duration, font=font(head_size, "Bold")) > 1000:
+            head_size -= 1
+        head_lines = head_lines + wrap(probe, duration, font(head_size, "Bold"), 1000, 2)
     shift = 30 * max(0, len(head_lines) - 1)   # 折兩行就把下方五區整體下移，不壓區名
     img = Image.new("RGB", (1080, 1360 + UP + shift), PANEL)
     d = ImageDraw.Draw(img)
@@ -547,7 +552,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
             rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
     # 結論行：全寬置中畫在雙圖下方、五區名稱上方；26pt 會碰到 52pt 的區名，用 25pt 以下、y=712+UP。
     for i, hl in enumerate(head_lines):
-        d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) > 1 else 0)), hl,
+        d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) == 2 and not duration else 0)), hl,
                font=font(head_size, "Bold"), fill="#1747A6", anchor="mm")
     w = 1080 / 5
     for i, r in enumerate(regs):
@@ -803,6 +808,9 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     headline = insights.morning_headline(fc_days, now.date().isoformat(), tp_lows)
     if headline:
         extra["headline"] = headline
+    lasting = insights.cold_duration((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"), now)
+    if lasting:
+        extra["duration"] = lasting
     # P1-2：雨勢摘要（圖色估計，僅供參考）。雨量圖檔不存在／讀不到就沒有摘要，早報照做。
     # draw 是測試用的 mock 時可能不接受 rain_summary kwarg，所以只有估到值才傳。
     if rain_path and os.path.exists(rain_path):
@@ -832,7 +840,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
         # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
-        for k in ("headline", "rain_summary", "judgement", "sketch"):
+        for k in ("headline", "rain_summary", "judgement", "sketch", "duration"):
             extra.pop(k, None)
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程

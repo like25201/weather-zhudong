@@ -103,6 +103,60 @@ def cold_clause(taipei, date):
     return None if word is None else f"台北低溫 {lo:g}°（{word}）"
 
 
+DUR_LIMIT = 13      # 竹東逐時氣溫「以下」門檻（°C，含 13）
+DUR_MIN = 24        # 連續未滿這個時數不寫
+DUR_GAP = 3         # 相鄰預報點最多差幾小時仍算連續（超過就當作資料缺口）
+DUR_STALE = 12      # 沿用的舊資料超過幾小時不用
+
+
+def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
+    """forecast.json 的 hourly 段 → 「竹東…連續約 N 小時在 13° 以下」；不成立或資料不足回 None。
+
+    只看現在這一小時起的預報。時數＝起點到第一個回到門檻以上的預報點；
+    到資料尾端或缺值仍未回溫，只能寫「至少」。取最早一段達 min_hours 的。
+    """
+    from datetime import datetime, timedelta
+    if not isinstance(sec, dict) or not sec.get("data"):
+        return None
+    if sec.get("stale"):
+        try:
+            if now - datetime.fromisoformat(sec["fetched"]) > timedelta(hours=DUR_STALE):
+                return None
+        except (KeyError, TypeError, ValueError):
+            return None
+    elif not sec.get("ok"):
+        return None
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    pts = []
+    for r in sec["data"].get("溫度", []):
+        try:
+            t = datetime.fromisoformat(r["t"])
+            if t >= hour:
+                pts.append((t, _num(r.get("Temperature"))))
+        except (KeyError, TypeError, ValueError):
+            continue
+    pts.sort(key=lambda p: p[0])
+
+    start = last = None
+    for t, v in pts + [(None, None)]:          # 尾端哨兵，收掉最後一段
+        joined = start is not None and t is not None and t - last <= timedelta(hours=DUR_GAP)
+        if joined and v is not None and v <= limit:
+            last = t
+            continue
+        if start is not None:
+            warmed = joined and v is not None
+            hours = round(((t if warmed else last) - start).total_seconds() / 3600)
+            if hours >= min_hours:
+                since = "從現在起" if start <= hour else f" {start.month}/{start.day} {start.hour} 時起"
+                about = f"連續約 {hours} 小時" if warmed else f"連續至少約 {hours} 小時"
+                tail = "" if warmed else f"（預報只看到 {last.month}/{last.day} {last.hour} 時）"
+                return f"竹東{since}{about}在 {limit}° 以下{tail}"
+            start = None
+        if t is not None and v is not None and v <= limit:
+            start = last = t
+    return None
+
+
 def _day_after(iso):
     from datetime import date, timedelta
     try:

@@ -151,6 +151,9 @@ def compose(fc, now, key, get):
     lines = [f"天氣晚報｜明天 {md(day)} 竹東{hnote}"]
     lines += home_lines(hourly, day)
     lines.append(cold_line(morning.taipei_lows_from(fc), day))
+    lasting = insights.cold_duration(fc.get("hourly"), now)
+    if lasting:
+        lines.append(f"低溫持續：{lasting}")
     lines.append(trend_line(days, day) + wnote)
     lines.append(alert_line(key, now, get))
     lines.append("")
