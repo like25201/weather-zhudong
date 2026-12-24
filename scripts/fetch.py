@@ -588,6 +588,7 @@ def carry_cold(files, prevdir):
             old = json.load(f)["hourly"]
     except Exception:
         return
+    import insights
     earlier = insights.cold_history(old, sec)
     if earlier:
         sec["earlier"] = earlier
