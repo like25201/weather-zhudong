@@ -141,6 +141,8 @@ INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", 
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
 UP = 130                                 # 上半部加高，讓雨量圖放大、左欄示意圖佔滿整欄
 BAR_STEP, BAR_HALF = 46, 21            # 長條中心間距／半寬：條寬 42、間隙 4，三條成一組
+JUDGE_PT, JUDGE_LINE = 24, 30            # 判讀字級／行高（≥ 分布圖柱上數字 24pt）
+JUDGE_MAX = 2                            # 判讀最多兩行、一行一句（瓜瓜 2026-12-24）
 GROUP_HALF = BAR_STEP + BAR_HALF + 6    # 一組的半寬（含刻度線／底線兩端）= 73
 SW = 680                                 # 左側（地面圖）寬度
 SURF_K = SW / 744                        # 相對舊版 744 寬的縮放
@@ -474,7 +476,39 @@ def peak_label(h, base):
     return base - h - 46, RED
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None):
+def judgement_lines(d, sentences, max_lines=JUDGE_MAX):
+    """最多 max_lines 行、一行一句（依重要順序）。放不下先去掉句尾的次要依據（最後一個「、」段），
+    只剩一段依據還放不下就整句捨去；不縮字、不截字。"""
+    f = font(JUDGE_PT, "Bold")
+    out = []
+    for s in sentences:
+        line = "・" + s
+        while d.textlength(line, font=f) > SW - 32 and "、" in line:
+            line = line.rsplit("、", 1)[0]
+        if d.textlength(line, font=f) <= SW - 32:
+            out.append(line)
+        if len(out) == max_lines:
+            break
+    return out
+
+
+def draw_judgement(img, d, sentences):
+    """示意圖底部的規則判讀面板。"""
+    from PIL import Image
+    f = font(JUDGE_PT, "Bold")      # 24pt Bold：與分布圖柱上數字同級（手機縮圖可讀）
+    lines = judgement_lines(d, sentences)
+    if not lines:
+        return
+    h = 28 + JUDGE_LINE * len(lines) + 6
+    y0 = 84 + scene.H - h
+    layer = Image.new("RGB", (SW, h), "#FFFFFF")
+    img.paste(layer, (0, y0), Image.new("L", (SW, h), 225))
+    d.text((16, y0 + 15), "規則判讀，非人工（依測站氣壓風向＋竹東預報）", font=font(19, "Bold"), fill="#B23B2E", anchor="lm")
+    for i, ln in enumerate(lines):
+        d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
+
+
+def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
     line = headline              # 雨量摘要不進結論行，rain_summary 只用來標主要降雨區
@@ -488,9 +522,14 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
     d.rectangle([SW + 2, 84, 1080, 694 + UP], fill="#FFFFFF")
     # 左側：本站自繪天氣示意（surface 參數保留相容，不再貼氣象署地面圖原圖）
     try:
-        scene.draw(img, (0, 84), scene.facts(regs), font)
+        scene.draw(img, (0, 84), sketch or scene.facts(regs, [], None, "", now), font)
     except Exception as e:                  # 示意圖出錯不能讓整張早報失敗
         print("天氣示意略過", type(e).__name__)
+    if judgement:
+        try:
+            draw_judgement(img, d, judgement)
+        except Exception as e:              # 判讀面板出錯不能讓整張早報失敗
+            print("判讀面板略過", type(e).__name__)
     pill(d, 14, 98, "天氣示意")
     box = (SW + 4, 168, 1076, 690 + UP)
     if rainmap:
@@ -770,11 +809,30 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         summary = rain_summary_text(rain_max_from_image(rain_path))
         if summary:
             extra["rain_summary"] = summary
+    try:    # 天氣示意要畫的元素：觀測讀不到就只畫輪廓與降雨機率
+        obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
+        extra["sketch"] = scene.facts(regs, obs.get("data") or [],
+                                      datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None,
+                                      overview or "", now)
+    except Exception as e:
+        print("天氣示意資料略過", type(e).__name__)
+    try:    # 規則判讀（測站實測＋竹東預報）：任何一步失敗就不講，早報照做
+        import synoptic
+        obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
+        fcw = load(os.path.join(outdir, "forecast.json"), {}) or {}
+        obs_time = datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None
+        wpops = [p for r in regs if r["name"].startswith("北") for p in r["pops"] if p is not None]   # 東北季風迎風面＝北部（北、桃）
+        said = synoptic.judge(obs.get("data") or [], ((fcw.get("hourly") or {}).get("data")) or {}, overview or "", now, obs_time,
+                              windward_pop=max(wpops) if wpops else None)
+        if said:
+            extra["judgement"] = [x for x in said if not x.startswith("冷高壓偏強")][:JUDGE_MAX]   # Liu 2026-12-24 不要這句
+    except Exception as e:
+        print("規則判讀略過", type(e).__name__)
     try:
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
         # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
-        for k in ("headline", "rain_summary"):
+        for k in ("headline", "rain_summary", "judgement", "sketch"):
             extra.pop(k, None)
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
@@ -824,7 +882,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 print("低溫特報表資料讀不到：", source, type(e).__name__)
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "warn_charts": warn_charts,
-                      "headline": extra.get("headline"), "distribution": has_dist, "outlook": has_outlook,
+                      "headline": extra.get("headline"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
                       "warning_sent_items": (state or {}).get("warning_sent_items") or [],
