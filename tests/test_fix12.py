@@ -141,18 +141,22 @@ class Panel(unittest.TestCase):
         self.assertGreaterEqual(morning.JUDGE_PT, int(m.group(1)))
         self.assertGreaterEqual(morning.JUDGE_PT, 24)
 
-    def test_panel_fits_below_taiwan_label(self):
-        # 3 行判讀（24pt／行高 30）加標題後，面板頂端不得高於「台灣」標示下緣（y≈505）
-        h = 28 + morning.JUDGE_LINE * 3 + 6
-        self.assertGreaterEqual(84 + morning.SURF_H - h, 505)
+    def test_panel_stays_below_sketch(self):
+        # 2026-12-24 裁決：判讀最多兩行，面板不得蓋到示意圖元素（scene.SAFE_BOTTOM）
+        import scene
+        h = 28 + morning.JUDGE_LINE * morning.JUDGE_MAX + 6
+        self.assertGreaterEqual(scene.H - h, scene.SAFE_BOTTOM)
 
-    def test_panel_renders_all_three_lines(self):
+    def test_panel_two_lines_one_sentence_each(self):
         from PIL import Image, ImageDraw
         img = Image.new("RGB", (1080, 900), "#9fb8d0"); d = ImageDraw.Draw(img)
         sents = ["冷高壓偏強：氣壓 1027 hPa、東北風", "鋒面通過轉濕冷：09–15 時，降雨機率 80%、風向轉北", "東北季風迎風面短暫雨：北桃降雨機率 40%、24 站偏北風"]
+        lines = morning.judgement_lines(d, sents)
+        self.assertEqual(len(lines), 2)
+        for line, s in zip(lines, sents):                        # 照重要順序、一行一句
+            self.assertTrue(line.startswith("・" + s.split("：")[0] + "："), line)
+            self.assertLessEqual(d.textlength(line, font=morning.font(morning.JUDGE_PT, "Bold")), morning.SW - 32)
         morning.draw_judgement(img, d, sents)                    # 不得丟例外
-        for s in sents:                                          # 每句 24pt 在面板寬度內不爆版
-            self.assertLessEqual(len(morning.wrap(d, "・" + s, morning.font(morning.JUDGE_PT, "Bold"), morning.SW - 32, 99)), 2)
 
 
 class Regression(unittest.TestCase):

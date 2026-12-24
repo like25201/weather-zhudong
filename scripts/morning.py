@@ -9,6 +9,7 @@ from datetime import datetime, time as clock, timedelta
 import fetch
 import insights
 import notify
+import scene
 import warning_charts
 
 START, FALLBACK, END = clock(5, 40), clock(6, 10), clock(8, 0)   # 開始、不再等雨量圖、放棄
@@ -78,6 +79,25 @@ def county_overview(data, day, county="新竹縣"):
     return None
 
 
+def county_brief(data, day, county="新竹縣"):
+    """早報左下一行重點：天氣｜降雨機率（早午晚）｜濕度範圍。缺的欄位省略或寫「–」，全缺回 None。"""
+    el = data.get(county) or {}
+    def day_rows(name, key):
+        return [r[key] for r in el.get(name, [])
+                if (r.get("t") or "").startswith(day) and r.get(key) is not None and int(r["t"][11:13]) >= 6]
+    _, _, pops, wx, _ = county_summary(el, day)
+    rhs = [float(v) for v in day_rows("相對濕度", "RelativeHumidity")]
+    parts = []
+    if wx:
+        parts.append(wx[0] if wx[-1] == wx[0] else f"{wx[0]}轉{wx[-1]}")
+    if any(p is not None for p in pops):
+        parts.append("降雨 " + " ".join(f"{tag}{'–' if p is None else p}" for tag, p in zip("早午晚", pops)) + "%")
+    if rhs:
+        lo, hi = round(min(rhs)), round(max(rhs))
+        parts.append(f"濕度 {lo}%" if lo == hi else f"濕度 {lo}–{hi}%")
+    return f"{county} " + "｜".join(parts) if parts else None
+
+
 def mean(vals):
     vals = [v for v in vals if v is not None]
     return sum(vals) / len(vals) if vals else None
@@ -115,8 +135,21 @@ def kind(r):
 
 
 def phrase(r):
-    # 舒適度用詞納入濕度/降雨（insights.comfort_phrase）：濕冷天不得寫涼爽舒適。
-    return insights.region_phrase(r)
+    """五區格子的體感詞（只用在五區；結論行與預警仍用 insights.region_phrase）。
+    有雨、清晨 ≤12° 或 ≥22° 沿用原詞；高低差 ≥7° 寫「溫差稍大」；
+    清晨 17–19°、白天 22–28°、濕度 <80% 寫「涼爽舒適」。"""
+    base = insights.region_phrase(r)
+    lo, hi, rh = r.get("lo"), r.get("hi"), r.get("rh")
+    if lo is None or hi is None:
+        return base
+    peak = max((p for p in r.get("pops", []) if p is not None), default=0)
+    if peak >= 40 or "雨" in " ".join(r.get("wx", [])) or lo <= 12 or lo >= 22:
+        return base
+    if hi - lo >= 7:
+        return "溫差稍大"
+    if 17 <= lo <= 19 and 22 <= hi <= 28 and rh is not None and rh < 80:
+        return "涼爽舒適"
+    return base
 
 def font(size, weight="Regular"):
     from PIL import ImageFont
@@ -127,12 +160,13 @@ INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", 
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
 UP = 130                                 # 上半部加高，讓雨量圖放大、地面圖下方放概況說明（4 行）
 BAR_STEP, BAR_HALF = 46, 21            # 長條中心間距／半寬：條寬 42、間隙 4，三條成一組
-JUDGE_PT, JUDGE_LINE = 24, 30            # 地面圖判讀字級／行高（≥ 分布圖柱上數字 24pt）
+JUDGE_PT, JUDGE_LINE = 24, 30            # 判讀字級／行高（≥ 分布圖柱上數字 24pt）
+JUDGE_MAX = 2                            # 判讀最多兩行、一行一句（瓜瓜 2026-12-24）
 GROUP_HALF = BAR_STEP + BAR_HALF + 6    # 一組的半寬（含刻度線／底線兩端）= 73
 SW = 680                                 # 左側（地面圖）寬度
 SURF_K = SW / 744                        # 相對舊版 744 寬的縮放
 SURF_H = round(610 * SURF_K)             # 地面圖高度（維持原長寬比）
-LAYOUT = hashlib.md5(open(__file__, "rb").read()).hexdigest()[:8]   # 程式一改，當天已產好的舊版早報就會自動重做
+LAYOUT = hashlib.md5(open(__file__, "rb").read() + open(scene.__file__, "rb").read()).hexdigest()[:8]   # 程式一改，當天已產好的舊版早報就會自動重做
 SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP = 1.37, (0.27, 0.36, 0.67, 0.81), (0.784, 0.0, 1.0, 0.115)
 RAIN_RATIO, RAIN_CROP = 0.83, (0.295, 0.12, 0.90, 0.955)
 # 氣象署原圖上要蓋掉的部分（比例）：離島小框、數字色階、單位字樣
@@ -448,31 +482,39 @@ def peak_label(h, base):
     return base - h - 46, RED
 
 
-def draw_judgement(img, d, sentences, max_lines=3):
-    """地面圖底部的規則判讀面板。句子放不下就從尾端捨去，不截字。"""
-    from PIL import Image, ImageDraw
-    f = font(JUDGE_PT, "Bold")      # 24pt Bold：與分布圖柱上數字同級（手機縮圖可讀）
-    title = "規則判讀，非人工（依測站氣壓風向＋竹東預報）"
-    lines = []
+def judgement_lines(d, sentences, max_lines=JUDGE_MAX):
+    """最多 max_lines 行、一行一句（依重要順序）。放不下先去掉句尾的次要依據（最後一個「、」段），
+    只剩一段依據還放不下就整句捨去；不縮字、不截字。"""
+    f = font(JUDGE_PT, "Bold")
+    out = []
     for s in sentences:
-        lines += wrap(d, "・" + s, f, SW - 32, 99)
-    while len(lines) > max_lines and sentences:
-        sentences = sentences[:-1]
-        lines = []
-        for s in sentences:
-            lines += wrap(d, "・" + s, f, SW - 32, 99)
+        line = "・" + s
+        while d.textlength(line, font=f) > SW - 32 and "、" in line:
+            line = line.rsplit("、", 1)[0]
+        if d.textlength(line, font=f) <= SW - 32:
+            out.append(line)
+        if len(out) == max_lines:
+            break
+    return out
+
+
+def draw_judgement(img, d, sentences):
+    """示意圖底部的規則判讀面板。"""
+    from PIL import Image
+    f = font(JUDGE_PT, "Bold")      # 24pt Bold：與分布圖柱上數字同級（手機縮圖可讀）
+    lines = judgement_lines(d, sentences)
     if not lines:
         return
-    h = 28 + JUDGE_LINE * len(lines) + 6      # 3 行 124 px：面板頂端 ≥ 地面圖「台灣」標示下緣（y≈505），不蓋它
-    y0 = 84 + SURF_H - h
+    h = 28 + JUDGE_LINE * len(lines) + 6
+    y0 = 84 + scene.H - h
     layer = Image.new("RGB", (SW, h), "#FFFFFF")
     img.paste(layer, (0, y0), Image.new("L", (SW, h), 225))
-    d.text((16, y0 + 15), title, font=font(19, "Bold"), fill="#B23B2E", anchor="lm")
+    d.text((16, y0 + 15), "規則判讀，非人工（依測站氣壓風向＋竹東預報）", font=font(19, "Bold"), fill="#B23B2E", anchor="lm")
     for i, ln in enumerate(lines):
         d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None, judgement=None):
+def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None, judgement=None, sketch=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
     line = headline or rain_summary
@@ -484,34 +526,28 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
     d.text((540, 42), f"{now:%Y-%m-%d}({'一二三四五六日'[now.weekday()]}) 天氣早報", font=font(42, "Bold"), fill="#FFFFFF", anchor="mm")
     d.rectangle([0, 84, SW, 694 + UP], fill="#D5D9DC")
     d.rectangle([SW + 2, 84, 1080, 694 + UP], fill="#FFFFFF")
-    for path_, box, args, label, at in ((surface, (0, 84, SW, 84 + SURF_H), (SURFACE_RATIO, SURFACE_CROP, SURFACE_STAMP, stylize_surface), "地面天氣圖", (14, 98)),
-                                        (rainmap, (SW + 4, 168, 1076, 690 + UP), (RAIN_RATIO, RAIN_CROP, None, clean_rain), "今日累積雨量", (SW + 24, 98))):
-        if path_:
-            fit(img, path_, box, *args)
-            if path_ == surface and abs(_ratio(path_) - SURFACE_RATIO) < 0.06:      # 柔和底圖上台灣不好認，標一下位置
-                cx, cy = round(356 * SURF_K), 84 + round(402 * SURF_K)      # 原版面（744 寬）上台灣的位置，依縮放換算
-                d.ellipse([cx - 19, cy - 19, cx + 19, cy + 19], outline="#2F5E8E", width=4)
-                d.text((cx, cy + 38), "台灣", font=font(30, "Bold"), fill="#2F5E8E", anchor="mm")
-            if path_ == surface and overview:
-                annotate_surface(d, overview)   # P1-3：含「東北季風／鋒面」才畫標註，否則留白
-                rule_note = None if judgement else surface_note(overview)
-                if judgement:                    # 規則判讀（synoptic.py）：半透明白底面板，地面圖底部，標明非人工
-                    try:
-                        draw_judgement(img, d, judgement)
-                    except Exception as e:      # 判讀面板出錯不能讓整張早報失敗
-                        print("判讀面板略過", type(e).__name__)
-                if rule_note:                    # 沒有判讀句時退回關鍵詞提示
-                    ny = 84 + SURF_H - 22
-                    d.rectangle([0, ny - 20, SW, ny + 20], fill="#FFFFFF")
-                    d.text((SW // 2, ny), rule_note, font=font(18, "Bold"), fill="#45494D", anchor="mm")
-        else:
-            d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
-        pill(d, *at, label)
-        if path_ == rainmap and path_:
-            m = re.search(r"主要降雨區：([^）]+)", rain_summary or "")
-            if m:      # 標明雨量圖的主要降雨區（圖色估計）
-                d.text((SW + 24, 164), f"主要降雨區：{m.group(1)}", font=font(24, "Bold"), fill="#1747A6", anchor="lm")
-        if path_ == rainmap and path_ and abs(_ratio(path_) - RAIN_RATIO) < 0.06:
+    # 左側：本站自繪天氣示意（surface 參數保留相容，不再貼氣象署地面圖原圖）
+    try:
+        scene.draw(img, (0, 84), sketch or scene.facts(regs, [], None, "", now), font)
+    except Exception as e:                  # 示意圖出錯不能讓整張早報失敗
+        print("天氣示意略過", type(e).__name__)
+    if judgement:
+        try:
+            draw_judgement(img, d, judgement)
+        except Exception as e:              # 判讀面板出錯不能讓整張早報失敗
+            print("判讀面板略過", type(e).__name__)
+    pill(d, 14, 98, "天氣示意")
+    box = (SW + 4, 168, 1076, 690 + UP)
+    if rainmap:
+        fit(img, rainmap, box, RAIN_RATIO, RAIN_CROP, None, clean_rain)
+    else:
+        d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
+    pill(d, SW + 24, 98, "今日累積雨量")
+    if rainmap:
+        m = re.search(r"主要降雨區：([^）]+)", rain_summary or "")
+        if m:      # 標明雨量圖的主要降雨區（圖色估計）
+            d.text((SW + 24, 164), f"主要降雨區：{m.group(1)}", font=font(24, "Bold"), fill="#1747A6", anchor="lm")
+        if abs(_ratio(rainmap) - RAIN_RATIO) < 0.06:
             # P1-2：五級圖例（微／少／中／多／強＋mm 範圍），畫在原圖右側已蓋白的空白處；
             # 不改原圖填色。舊的 16 色細色階 legend() 保留作函式備用，不再畫上圖。
             rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
@@ -521,13 +557,10 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
     for i, hl in enumerate(head_lines):
         d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) > 1 else 0)), hl,
                font=font(head_size, "Bold"), fill="#1747A6" if headline else INK2, anchor="mm")
-    if overview:
-        d.text((16, 84 + SURF_H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
-        top = 84 + SURF_H + 50
-        # P1-3：概況文字 25pt→28pt、最多 4 行→3 行、行距 33→38。
-        for line in wrap(d, overview, font(28), SW - 32, 3):
-            d.text((16, top), line, font=font(28), fill=INK2)
-            top += 38
+    if overview:                            # 一行重點（county_brief），不放文字牆
+        d.text((16, 84 + scene.H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
+        size = next((n for n in range(30, 21, -1) if d.textlength(overview, font=font(n)) <= SW - 32), 22)
+        d.text((16, 84 + scene.H + 50), wrap(d, overview, font(size), SW - 32, 1)[0], font=font(size), fill=INK2)
     w = 1080 / 5
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
@@ -769,14 +802,13 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         first = next(iter(data.values()), {})
         raise ValueError(f"縣市預報不完整：地點 {list(data)[:3]}，要素 {list(first)}")
     os.makedirs(statedir, exist_ok=True)
-    surface, surface_issued = _surface_result(chart(key, os.path.join(statedir, "surface")))
-    # 頁腳補齊三個時間（產圖／雨量圖版次／地面圖版次）與免責聲明。
+    # 頁腳補齊產圖與雨量圖版次時間、免責聲明。chart 參數保留相容，示意圖不需要地面天氣圖。
     note = f"產圖 {now:%m/%d %H:%M}"
     note += f"。雨量圖 {issued:%m/%d %H:%M} 版" if issued else "。雨量圖時間不明"
-    note += f"。地面圖 {surface_issued:%m/%d %H:%M} 版" if surface_issued else "。地面圖時間不明"
     note += "。僅供參考，以中央氣象署官網為準"
     overview = county_overview(data, now.date().isoformat())
-    extra = {"overview": overview} if overview else {}
+    brief = county_brief(data, now.date().isoformat())
+    extra = {"overview": brief} if brief else {}     # overview 全文只給結論行／判讀用，圖上只放一行重點
     tomorrow = (now + timedelta(days=1)).date().isoformat()
     t_sums = {c: county_summary(data[c], tomorrow) for _, cs in REGIONS for c in cs if c in data}
     # 竹東鄉鎮一週預報（forecast.json）：結論行的高溫降幅與預警文字共用同一份日資料、同一函式
@@ -794,6 +826,13 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
             extra["rain_summary"] = summary
             if extra.get("headline"):
                 extra["headline"] = extra["headline"] + summary
+    try:    # 天氣示意要畫的元素：觀測讀不到就只畫輪廓與降雨機率
+        obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
+        extra["sketch"] = scene.facts(regs, obs.get("data") or [],
+                                      datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None,
+                                      overview or "", now)
+    except Exception as e:
+        print("天氣示意資料略過", type(e).__name__)
     try:    # 規則判讀（測站實測＋竹東預報）：任何一步失敗就不講，早報照做
         import synoptic
         obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
@@ -803,15 +842,16 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         said = synoptic.judge(obs.get("data") or [], ((fcw.get("hourly") or {}).get("data")) or {}, overview or "", now, obs_time,
                               windward_pop=max(wpops) if wpops else None)
         if said:
-            extra["judgement"] = said
+            extra["judgement"] = said[:JUDGE_MAX]
     except Exception as e:
         print("規則判讀略過", type(e).__name__)
     try:
-        draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
+        draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
         # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
-        extra.pop("headline", None); extra.pop("rain_summary", None); extra.pop("judgement", None)
-        draw(os.path.join(statedir, "img.jpg"), now, regs, note, surface, rain_path, **extra)
+        for k in ("overview", "headline", "rain_summary", "judgement", "sketch"):
+            extra.pop(k, None)
+        draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
     same_day = bool(state) and state.get("date") == now.date().isoformat() and datetime.fromisoformat(state["made"]).time() >= START
     # 分布圖/週展望圖：產不出來就沒有，不擋早報與部署。

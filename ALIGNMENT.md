@@ -251,3 +251,12 @@
 - Liu 全程使用繁體中文；決策用簡短選擇題。
 - 金鑰只放 GitHub Actions secrets，不進 repo、不貼對話。
 - 不猜 `F-C0035-xxx` 資料集編號；6 小時 QPF 走公開圖；不 hotlink 氣象署圖檔；不複製天氣祕書版式。
+
+## 2026-12-24 第二輪校準＋低溫特報推播＋晚報推播（claude/ 分支，未部署）
+
+- 做了什麼：`scripts/scene.py`（早報自繪示意）、`morning.py`（概況一行、判讀兩行、五區體感詞）、`scripts/coldalert.py`、`scripts/evening.py`、workflow 加兩步。合併進 main 才會上線。
+- 測試：`python -m unittest discover -s tests` 312 項全過（本機，裝 Noto CJK）。
+- 改掉的舊測試：test_fix12 兩項判讀面板測試（3 行改 2 行、「台灣」標示改為示意圖底線）。
+- 舊地面圖函式（surface_chart、stylize_surface、annotate_surface、surface_note）build 已不呼叫，尚未刪。
+- 未驗證：真實氣象署資料、W-C0033-004 欄位與燈號寫法、LINE 實收、GitHub Actions 執行與狀態快取。
+- 上線注意：push 到 main 那一輪，低溫特報若仍生效會立刻推一則；晚報在 push 觸發時只印不傳。

@@ -10,6 +10,11 @@ on:
         description: 一次性診斷：列出氣象署降雨預報相關資料集（只印清單，不改畫面）
         type: boolean
         default: false
+      evening:
+        description: 晚報（auto=照排程、preview=只印在 log、send=立刻傳 LINE）
+        type: choice
+        options: [auto, preview, send]
+        default: auto
       morning:
         description: 早報（auto=照排程、preview=只產圖、send=立刻傳 LINE）
         type: choice
@@ -115,6 +120,29 @@ jobs:
         continue-on-error: true
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      # 氣象署低溫特報即時推播（新發布或燈號升級才推一則）；放在抓取後（要台北預報對照），失敗不擋部署
+      - uses: actions/cache/restore@v6
+        with:
+          path: coldalert-state.json
+          key: coldalert-${{ github.run_id }}
+          restore-keys: coldalert-
+        continue-on-error: true
+        timeout-minutes: 2
+      - name: 低溫特報推播
+        run: python scripts/coldalert.py site/data coldalert-state.json
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('coldalert-state.json') != ''
+        with:
+          path: coldalert-state.json
+          key: coldalert-${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 2
       - name: 抓取失敗/降級只記錄不推播（修正包4：告警擾民，Liu 指示只記錄，助理排程檢查複查）
         if: steps.fetch.outcome != 'success' || steps.fetch.outputs.degraded == 'true'
         run: python scripts/health_alert.py alert-state.json fail
@@ -167,6 +195,30 @@ jobs:
             nowcast-state.json
             nowcast-score.json
           key: notify-state-${{ github.run_id }}-${{ github.run_attempt }}
+      # 天氣晚報（19:00–21:00 推一則 LINE）；要在抓取之後，失敗不擋部署。push 觸發只預覽不傳
+      - uses: actions/cache/restore@v6
+        with:
+          path: evening-state.json
+          key: evening-${{ github.run_id }}
+          restore-keys: evening-
+        continue-on-error: true
+        timeout-minutes: 2
+      - name: 天氣晚報
+        run: python scripts/evening.py site/data evening-state.json
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          EVENING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.evening || 'auto' }}
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('evening-state.json') != ''
+        with:
+          path: evening-state.json
+          key: evening-${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 2
       # 換地點用的各鄉鎮預報：放在下雨通知之後
       - uses: actions/cache/restore@v6
         with:
