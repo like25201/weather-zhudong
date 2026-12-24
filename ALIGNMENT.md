@@ -252,7 +252,7 @@
 - 金鑰只放 GitHub Actions secrets，不進 repo、不貼對話。
 - 不猜 `F-C0035-xxx` 資料集編號；6 小時 QPF 走公開圖；不 hotlink 氣象署圖檔；不複製天氣祕書版式。
 
-## 2026-12-24 第二輪校準＋低溫特報推播＋晚報推播（claude/ 分支，未部署）
+## 2026-12-24 第二輪校準＋低溫特報推播＋晚報推播（約 22 時 Liu 同意，已合併上線 896c4bb）
 
 - 做了什麼：`scripts/scene.py`（早報自繪示意）、`morning.py`（概況一行、判讀兩行、五區體感詞）、`scripts/coldalert.py`、`scripts/evening.py`、workflow 加兩步。合併進 main 才會上線。
 - 2026-12-24 去重（瓜瓜裁決，預覽未合併）：早報不再放概況行；結論行改用 `insights.morning_headline`（只講明天轉涼與分級，網站仍用 `headline`）；示意圖拉高佔滿左欄。預覽 `docs/preview/20261224/morning-dedup-preview.jpg`。
