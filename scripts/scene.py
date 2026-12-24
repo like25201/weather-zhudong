@@ -9,8 +9,8 @@ import json, math, os
 import synoptic
 
 W, H = 680, 740             # 佔滿左欄（概況行 2026-12-24 拿掉）
-# 判讀面板（最多兩行）蓋在底部 94px；示意圖元素一律畫在這條線以上
-SAFE_BOTTOM = H - 94
+# 判讀面板（最多兩行）蓋在底部 112px；示意圖元素一律畫在這條線以上
+SAFE_BOTTOM = H - 112
 SEA, LAND, COAST, INK, SUB = "#DCE7F0", "#F7F4EA", "#8A9BAA", "#142038", "#55627D"
 ARROW, RAIN = "#0F766E", "#1F6FD1"
 # 降雨機率牌底色：(下限, 底, 字)
@@ -26,7 +26,7 @@ SPOTS = {"竹、苗": ((24, 180), (120.95, 24.6)),
          "北、桃": ((492, 170), (121.35, 24.98)),
          "基、宜": ((492, 280), (121.72, 24.7)),
          "花、東": ((492, 408), (121.35, 23.45))}
-BW, BH = 164, 80
+BW, BH = 164, 60
 RINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tw_counties.json")
 
 
@@ -99,8 +99,8 @@ def draw(img, origin, f, font):
             fill, ink = "#FFFFFF", INK
         home = name == "竹、苗"                       # 竹東所在區加紅框
         d.rounded_rectangle([x, y, x + BW, y + BH], 14, fill=fill, outline="#C62828" if home else COAST, width=5 if home else 2)
-        d.text((x + BW / 2, y + 22), name, font=font(26, "Bold"), fill=ink, anchor="mm")
-        d.text((x + BW / 2, y + 56), "雨 無資料" if pop is None else f"雨 {pop}%", font=font(32, "Bold"), fill=ink, anchor="mm")
+        label = name if pop is not None else f"{name} 無資料"
+        d.text((x + BW / 2, y + BH / 2), label, font=font(32 if pop is not None else 24, "Bold"), fill=ink, anchor="mm")
     if f["pops"]:
         drawn.append("pops")
 
@@ -114,6 +114,6 @@ def draw(img, origin, f, font):
         d.text((125, 483), "預報提及鋒面", font=font(28, "Bold"), fill="#B23B2E", anchor="mm")
         drawn.append("front")
 
-    d.text((W - 12, SAFE_BOTTOM - 8), "本站自繪示意・%＝今日各區最高降雨機率", font=font(17, "Regular"), fill=SUB, anchor="rs")
+    d.text((W - 12, SAFE_BOTTOM - 8), "自繪示意・降雨機率：深藍≥60 淺藍30–59 白<30%", font=font(23, "Regular"), fill=SUB, anchor="rs")
     img.paste(layer, origin)
     return drawn

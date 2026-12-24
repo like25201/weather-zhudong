@@ -141,8 +141,12 @@ INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", 
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
 UP = 130                                 # 上半部加高，讓雨量圖放大、左欄示意圖佔滿整欄
 BAR_STEP, BAR_HALF = 46, 21            # 長條中心間距／半寬：條寬 42、間隙 4，三條成一組
-JUDGE_PT, JUDGE_LINE = 24, 30            # 判讀字級／行高（≥ 分布圖柱上數字 24pt）
+JUDGE_PT, JUDGE_LINE = 27, 34            # 判讀字級／行高（≥ 分布圖柱上數字，手機看得清）
+HEAD_GAP = 20                            # 結論行與五區名稱之間的留白
+HOME_BAND = 76                           # 竹東今日一行的高度
+HOME_BG = "#DCE9FB"                      # 竹東今日一行與竹苗欄底色
 JUDGE_MAX = 2                            # 判讀最多兩行、一行一句（瓜瓜 2026-12-24）
+JUDGE_HEAD = 34                          # 判讀面板標題列高度
 GROUP_HALF = BAR_STEP + BAR_HALF + 6    # 一組的半寬（含刻度線／底線兩端）= 73
 SW = 680                                 # 左側（地面圖）寬度
 SURF_K = SW / 744                        # 相對舊版 744 寬的縮放
@@ -499,21 +503,22 @@ def draw_judgement(img, d, sentences):
     lines = judgement_lines(d, sentences)
     if not lines:
         return
-    h = 28 + JUDGE_LINE * len(lines) + 6
+    h = JUDGE_HEAD + JUDGE_LINE * len(lines) + 6
     y0 = 84 + scene.H - h
     layer = Image.new("RGB", (SW, h), "#FFFFFF")
     img.paste(layer, (0, y0), Image.new("L", (SW, h), 225))
-    d.text((16, y0 + 15), "規則判讀，非人工（依測站氣壓風向＋竹東預報）", font=font(19, "Bold"), fill="#B23B2E", anchor="lm")
+    d.text((16, y0 + 17), "規則判讀，非人工（依測站氣壓風向＋竹東預報）", font=font(22, "Bold"), fill="#B23B2E", anchor="lm")
     for i, ln in enumerate(lines):
-        d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
+        d.text((16, y0 + JUDGE_HEAD + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None):
+def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None, home=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
     line = headline              # 雨量摘要不進結論行，rain_summary 只用來標主要降雨區
     head_size, head_lines = fit_headline(ImageDraw.Draw(Image.new("RGB", (1080, 10))), line) if line else (25, [])
-    shift = 30 * max(0, len(head_lines) - 1)   # 折兩行就把下方五區整體下移，不壓區名
+    band = HOME_BAND if home else 0
+    shift = band + (HEAD_GAP + 34 * (len(head_lines) - 1) if head_lines else 0)   # 下方五區整體下移
     img = Image.new("RGB", (1080, 1360 + UP + shift), PANEL)
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, 1080, 84], fill=HEAD)
@@ -547,11 +552,17 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
             rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
     # 結論行：全寬置中畫在雙圖下方、五區名稱上方；26pt 會碰到 52pt 的區名，用 25pt 以下、y=712+UP。
     for i, hl in enumerate(head_lines):
-        d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) > 1 else 0)), hl,
+        d.text((540, 716 + UP + band + i * 34), hl,
                font=font(head_size, "Bold"), fill="#1747A6", anchor="mm")
+    if home:                                # 竹東今天：住的地方先看這行
+        d.rectangle([0, 694 + UP, 1080, 694 + UP + band - 6], fill=HOME_BG)
+        size = next((n for n in range(46, 29, -1) if d.textlength(home, font=font(n, "Bold")) <= 1040), 30)
+        d.text((540, 694 + UP + (band - 6) // 2), home, font=font(size, "Bold"), fill="#142038", anchor="mm")
     w = 1080 / 5
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
+        if r["name"].startswith("竹"):      # 竹苗欄加底色
+            d.rounded_rectangle([int(w * i) + 10, 732 + UP + shift, int(w * (i + 1)) - 4, 1246 + UP + shift], 16, fill=HOME_BG)
         d.text((x, 762 + UP + shift), r["name"], font=font(52), fill=INK2, anchor="mm")
         icon(img, x, 866 + UP + shift, kind(r))
         base = 1080 + UP + shift
@@ -574,7 +585,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
             if h:
                 d.rectangle([bx - BAR_HALF, base - h, bx + BAR_HALF, base], fill="#1747A6" if is_peak else BAR)
             # P1-4：數字 22pt 灰色 → 26pt 深色。
-            d.text((bx, base - h - 16), "–" if p is None else f"{p}", font=font(24, "Bold"), fill=INK2, anchor="mm")
+            d.text((bx, base - h - 16), "–" if p is None else f"{p}", font=font(26 if (p or 0) >= 100 else 27, "Bold"), fill=INK2, anchor="mm")
             if is_peak and h:
                 ly, lfill = peak_label(h, base)
                 d.text((bx, ly), "最高", font=font(20, "Bold"), fill=lfill, anchor="mm")
@@ -588,9 +599,9 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
     # P1-4：頁腳 20pt → 24pt，超過一行就折成兩行（寬 1040px、最多 3 行）。
     footer = f"長條為各時段降雨機率（%，非雨量）・各區為縣市平均・資料：中央氣象署・{note}"
     top = 1276 + UP + shift
-    for line in wrap(d, footer, font(24), 1040, 3):
-        d.text((540, top), line, font=font(24), fill=GRAY, anchor="mm")
-        top += 30
+    for line in wrap(d, footer, font(26), 1040, 3):
+        d.text((540, top), line, font=font(26), fill=INK2, anchor="mm")
+        top += 32
     img.save(path, "JPEG", quality=88, optimize=True)   # LINE 預覽圖上限 1 MB
 
 
@@ -626,6 +637,34 @@ def taipei_lows_from(fc):
     except Exception as e:
         print("台北預報略過", type(e).__name__)
     return {}
+
+
+HOME_SLOTS = (("清晨", 0, 6), ("上午", 6, 12), ("下午", 12, 18), ("晚上", 18, 24))
+
+
+def home_today(fc, day):
+    """竹東今天一行：高低溫＋各時段降雨機率（逐時預報）。舊資料或缺值的部分不寫，全缺回 None。"""
+    sec = (fc or {}).get("hourly") or {}
+    if not sec.get("ok") or sec.get("stale"):
+        return None
+
+    def rows(element, key):
+        for r in (sec.get("data") or {}).get(element, []):
+            t, v = r.get("t") or "", insights._num(r.get(key))
+            if t.startswith(day) and v is not None:
+                yield int(t[11:13]), v
+
+    parts = []
+    temps = list(rows("溫度", "Temperature"))
+    # 清晨和午後都要有值，才能說是整天的高低溫
+    if temps and min(h for h, _ in temps) <= 6 and max(h for h, _ in temps) >= 15:
+        parts.append(f"{min(v for _, v in temps):g}–{max(v for _, v in temps):g}°")
+    pops = list(rows("3小時降雨機率", "ProbabilityOfPrecipitation"))
+    got = [(name, [v for h, v in pops if a <= h < b]) for name, a, b in HOME_SLOTS]
+    rain = " ".join(f"{name}{max(v):g}" for name, v in got if v)
+    if rain:
+        parts.append(f"降雨 {rain}%")
+    return "竹東 " + "｜".join(parts) if parts else None
 
 
 def due(now):
@@ -809,6 +848,12 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         summary = rain_summary_text(rain_max_from_image(rain_path))
         if summary:
             extra["rain_summary"] = summary
+    try:
+        home = home_today(load(os.path.join(outdir, "forecast.json"), {}), now.date().isoformat())
+        if home:
+            extra["home"] = home
+    except Exception as e:
+        print("竹東今日略過", type(e).__name__)
     try:    # 天氣示意要畫的元素：觀測讀不到就只畫輪廓與降雨機率
         obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
         extra["sketch"] = scene.facts(regs, obs.get("data") or [],
@@ -832,7 +877,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
         # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
-        for k in ("headline", "rain_summary", "judgement", "sketch"):
+        for k in ("headline", "rain_summary", "judgement", "sketch", "home"):
             extra.pop(k, None)
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
@@ -899,7 +944,11 @@ def make_preview(src, dst, size=(720, 960)):
     try:
         from PIL import Image
         with Image.open(src) as m:
-            m.convert("RGB").resize(size, Image.LANCZOS).save(dst, "JPEG", quality=85, optimize=True)
+            art = m.convert("RGB")
+            art.thumbnail(size, Image.LANCZOS)      # 維持比例，不足處補底色
+            canvas = Image.new("RGB", size, PANEL)
+            canvas.paste(art, ((size[0] - art.width) // 2, (size[1] - art.height) // 2))
+            canvas.save(dst, "JPEG", quality=85, optimize=True)
         return True
     except Exception:
         return False

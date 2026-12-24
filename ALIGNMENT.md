@@ -263,3 +263,5 @@
 - 舊地面圖函式（surface_chart、stylize_surface、annotate_surface、surface_note）build 已不呼叫，尚未刪。
 - 未驗證：真實氣象署資料、W-C0033-004 欄位與燈號寫法、LINE 實收、GitHub Actions 執行與狀態快取。
 - 上線注意：push 到 main 那一輪，低溫特報若仍生效會立刻推一則；晚報在 push 觸發時只印不傳。
+
+- 2026-12-24 審查後修改（claude/exciting-bardeen-67s1wy，預覽未合併）：`morning.home_today` 竹東今日一行、五區牌拿掉 %、判讀標竹東、字級放大、竹苗欄底色、LINE 預覽圖不變形。本機 318 項通過。預覽 `docs/preview/20261224/morning-home-preview.jpg`。

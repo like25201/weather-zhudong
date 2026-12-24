@@ -137,7 +137,7 @@ def sentence_front(overview, f, now):
                 b = max(b, y)
         peak = max(p for _, _, p in wet)
         extra = "、風向轉北" if shift and a - timedelta(hours=3) <= shift <= b else ""
-        return f"鋒面通過轉濕冷：{_hr(max(a, now))}–{_hr(b)} 時，降雨機率 {peak:.0f}%{extra}"
+        return f"鋒面通過轉濕冷：{_hr(max(a, now))}–{_hr(b)} 時，竹東降雨機率 {peak:.0f}%{extra}"
     if shift and drop:
         return f"鋒面通過轉冷：{_hr(shift)} 時前後風向轉北，降溫 {drop}°"
     return None
@@ -159,7 +159,7 @@ def sentence_dry(f, skip):
     p12 = max(p for a, b, p in f["pops"] if a <= (f["pops"][0][0] + timedelta(hours=9)))
     lo = min(v for _, v in f["temps"])
     if p12 <= 20 and f["rh"] <= 75 and lo <= 16 and any("晴" in w for w in f["wx"]):
-        return f"乾冷轉晴：降雨機率 {p12:.0f}%、濕度 {f['rh']:.0f}%、低溫 {lo:.0f}°"
+        return f"乾冷轉晴：竹東降雨機率 {p12:.0f}%、濕度 {f['rh']:.0f}%、低溫 {lo:.0f}°"
     return None
 
 

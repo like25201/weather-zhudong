@@ -78,7 +78,7 @@ class Judge(unittest.TestCase):
         h = hourly(["西南風", "西南風", "北風", "北風"], [20, 21, 17, 16], pops=[20, 70, 80, 20])
         out = self.j([], h, "鋒面通過")
         self.assertEqual(len(out), 1)
-        self.assertTrue(out[0].startswith("鋒面通過轉濕冷：") and "降雨機率 80%" in out[0] and "風向轉北" in out[0], out)
+        self.assertTrue(out[0].startswith("鋒面通過轉濕冷：") and "竹東降雨機率 80%" in out[0] and "風向轉北" in out[0], out)
         self.assertEqual(self.j([], h, "多雲"), [])                  # 概況沒提鋒面：不生成
         dry = hourly(["西南風", "西南風", "北風", "北風"], [20, 21, 17, 16], pops=[10, 10, 10, 10])
         out = self.j([], dry, "鋒面通過")
@@ -100,7 +100,7 @@ class Judge(unittest.TestCase):
         h["天氣現象"] = [{"t": (base + timedelta(hours=3 * i)).isoformat(), "Weather": "晴", "end": None} for i in range(4)]
         out = self.j([], h)
         self.assertEqual(len(out), 1)
-        self.assertTrue(out[0].startswith("乾冷轉晴：") and "降雨機率 10%" in out[0] and "濕度 60%" in out[0], out)
+        self.assertTrue(out[0].startswith("乾冷轉晴：") and "竹東降雨機率 10%" in out[0] and "濕度 60%" in out[0], out)
         h["相對濕度"] = [{**r, "RelativeHumidity": "90"} for r in h["相對濕度"]]
         self.assertEqual(self.j([], h), [])                          # 濕度高：不說乾冷
 

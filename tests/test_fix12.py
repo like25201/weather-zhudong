@@ -136,15 +136,22 @@ class Phrase(unittest.TestCase):
 class Panel(unittest.TestCase):
     def test_judgement_font_not_smaller_than_distribution_numbers(self):
         src = open(os.path.join(os.path.dirname(morning.__file__), "morning.py"), encoding="utf-8").read()
-        m = re.search(r'd\.text\(\(bx, base - h - 16\)[^\n]*font=font\((\d+)', src)
+        m = re.search(r'd\.text\(\(bx, base - h - 16\)[^\n]*else (\d+), "Bold"', src)
         self.assertTrue(m)
         self.assertGreaterEqual(morning.JUDGE_PT, int(m.group(1)))
         self.assertGreaterEqual(morning.JUDGE_PT, 24)
 
+    def test_longest_home_sentences_are_not_dropped(self):
+        # 放大字級後整句放不下會被捨掉，判讀面板就無聲消失
+        from PIL import Image, ImageDraw
+        d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
+        for s in ("鋒面通過轉濕冷：12–18 時，竹東降雨機率 100%", "乾冷轉晴：竹東降雨機率 20%、濕度 75%、低溫 16°"):
+            self.assertEqual(len(morning.judgement_lines(d, [s])), 1, s)
+
     def test_panel_stays_below_sketch(self):
         # 2026-12-24 裁決：判讀最多兩行，面板不得蓋到示意圖元素（scene.SAFE_BOTTOM）
         import scene
-        h = 28 + morning.JUDGE_LINE * morning.JUDGE_MAX + 6
+        h = morning.JUDGE_HEAD + morning.JUDGE_LINE * morning.JUDGE_MAX + 6
         self.assertGreaterEqual(scene.H - h, scene.SAFE_BOTTOM)
 
     def test_panel_two_lines_one_sentence_each(self):
@@ -187,7 +194,7 @@ class Regression(unittest.TestCase):
         morning.render(path, now, regs, "", headline="測試結論。")
         from PIL import Image
         im = Image.open(path).convert("RGB")
-        base = 1080 + morning.UP + 30 * 0
+        base = 1080 + morning.UP + morning.HEAD_GAP
         # 在底線上方 6px 掃第 1 區：藍色柱（#1747A6／#3B8FD0）應連成三段，段間距 ≤6px
         y = base - 6
         w = 1080 / 5

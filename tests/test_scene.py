@@ -66,6 +66,21 @@ class Headline(unittest.TestCase):
         self.assertIsNone(insights.morning_headline([], "2026-12-25", {"2026-12-26": 18.0}))
 
 
+class HomeLine(unittest.TestCase):
+    fc = {"hourly": {"ok": True, "data": {
+        "溫度": [{"t": f"2026-12-25T{h:02d}:00:00+08:00", "Temperature": v} for h, v in ((6, "15"), (12, "22"), (15, "21"))],
+        "3小時降雨機率": [{"t": f"2026-12-25T{h:02d}:00:00+08:00", "ProbabilityOfPrecipitation": v}
+                     for h, v in ((6, "20"), (12, "70"), (18, "30"))]}}}
+
+    def test_temps_and_rain_by_slot(self):
+        self.assertEqual(morning.home_today(self.fc, "2026-12-25"), "竹東 15–22°｜降雨 上午20 下午70 晚上30%")
+
+    def test_stale_or_missing_writes_nothing(self):
+        self.assertIsNone(morning.home_today({}, "2026-12-25"))
+        self.assertIsNone(morning.home_today({"hourly": {**self.fc["hourly"], "stale": True}}, "2026-12-25"))
+        self.assertIsNone(morning.home_today(self.fc, "2026-12-26"))
+
+
 class Phrase(unittest.TestCase):
     def test_wide_range_and_comfort(self):
         self.assertEqual(morning.phrase(reg("x", 15, 22)), "溫差稍大")

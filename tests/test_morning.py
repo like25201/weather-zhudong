@@ -185,7 +185,7 @@ class Morning(unittest.TestCase):
                        headline="明天明顯轉涼，竹東高溫降約 7°。",
                        rain_summary="今日最大雨量約 40mm（北部）・雨勢：多")
         with Image.open(p) as im:
-            self.assertEqual(im.size, (1080, 1360 + morning.UP))   # P1-4 圖高加高，容納 24pt 頁腳
+            self.assertEqual(im.size, (1080, 1360 + morning.UP + morning.HEAD_GAP))   # P1-4 圖高加高，容納 24pt 頁腳
         self.assertGreater(os.path.getsize(p), 10000)
 
     @unittest.skipUnless(HAS_PIL, "沒有 Pillow")
