@@ -105,7 +105,7 @@ class Render1219(unittest.TestCase):
             p = os.path.join(td, "m.jpg")
             now = datetime(2026, 12, 19, 6, 0, tzinfo=fetch.TPE)
             regs = [{**REGS[0], "name": n} for n in ("北、桃", "竹、苗", "中～屏", "基、宜", "花、東")]
-            morning.render(p, now, regs, "測試", overview=overview, headline=head)
+            morning.render(p, now, regs, "測試", headline=head)
             self.assertGreater(os.path.getsize(p), 10000)
 
 

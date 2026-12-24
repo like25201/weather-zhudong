@@ -182,7 +182,7 @@ class Morning(unittest.TestCase):
         from PIL import Image
         p = os.path.join(self.out, "b.jpg")
         morning.render(p, at(6), morning.regions({}), "產圖 12/10 05:40",
-                       overview="新竹縣：東北季風增強，短暫雨。",
+                       headline="明天明顯轉涼，竹東高溫降約 7°。",
                        rain_summary="今日最大雨量約 40mm（北部）・雨勢：多")
         with Image.open(p) as im:
             self.assertEqual(im.size, (1080, 1360 + morning.UP))   # P1-4 圖高加高，容納 24pt 頁腳

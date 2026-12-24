@@ -202,6 +202,23 @@ def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today
     return "；".join(parts) + "。"
 
 
+def morning_headline(days, today_iso, taipei=None):
+    """早報圖的結論行：只講明天轉涼與冷空氣分級，不重複五區格已有的今日天氣與溫度
+    （瓜瓜 2026-12-24 去重裁決）。兩者都沒有就回 None，不湊句子。網站仍用 headline()。"""
+    nxt = _day_after(today_iso)
+    tom_cold = cold_clause(taipei, nxt) if nxt else None
+    drop = tomorrow_drop(days, today_iso)
+    if drop is not None and drop >= DROP_MIN:
+        return f"明天明顯轉涼，竹東高溫降約 {drop}°" + (f"，{tom_cold}" if tom_cold else "") + "。"
+    # 沒有明顯轉涼：台北低溫達等級仍要點出，今天與明天取低的那天
+    cands = [(taipei[d], lab, d) for lab, d in (("今天", today_iso), ("明天", nxt))
+             if d and cold_level((taipei or {}).get(d)) and _num(taipei[d]) is not None]
+    if not cands:
+        return None
+    _, lab, d = min(cands)
+    return f"{lab}{cold_clause(taipei, d)}。"
+
+
 def daily_series(weekly):
     """一週預報（fetch.town_forecast 格式，逐 12 小時）→ 每日彙整。
 

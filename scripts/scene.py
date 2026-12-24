@@ -8,7 +8,7 @@ import json, math, os
 
 import synoptic
 
-W, H = 680, 630
+W, H = 680, 740             # 佔滿左欄（概況行 2026-12-24 拿掉）
 # 判讀面板（最多兩行）蓋在底部 94px；示意圖元素一律畫在這條線以上
 SAFE_BOTTOM = H - 94
 SEA, LAND, COAST, INK, SUB = "#DCE7F0", "#F7F4EA", "#8A9BAA", "#142038", "#55627D"
@@ -76,7 +76,7 @@ def draw(img, origin, f, font):
         drawn.append("rain")
 
     if f["wind"]:
-        x0, y0, x1, y1 = 596, 42, 492, 118          # 由東北吹向西南
+        x0, y0, x1, y1 = 620, 32, 524, 102          # 由東北吹向西南
         d.line([x0, y0, x1, y1], fill=ARROW, width=18)
         ang = math.atan2(y1 - y0, x1 - x0)
         tip = (x1 + math.cos(ang) * 30, y1 + math.sin(ang) * 30)

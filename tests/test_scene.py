@@ -1,8 +1,8 @@
-"""2026-12-24 第二輪校準：自繪天氣示意、概況一行、五區體感詞分化。"""
+"""2026-12-24 第二輪校準：自繪天氣示意、結論行去重、五區體感詞分化。"""
 import os, sys, unittest
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
-import fetch, morning, scene
+import fetch, insights, morning, scene
 
 NOW = datetime(2026, 12, 25, 5, 45, tzinfo=fetch.TPE)
 NE = [{"name": f"s{i}", "lat": 25.0, "lon": 121.5, "wdir": 45, "wind": 6, "pres": 1027.0, "gust": 12} for i in range(24)]
@@ -40,14 +40,19 @@ class Sketch(unittest.TestCase):
         self.assertTrue(scene.rings())
 
 
-class Brief(unittest.TestCase):
-    def test_one_line(self):
-        t = lambda h: f"2026-12-25T{h:02d}:00:00+08:00"
-        data = {"新竹縣": {"天氣現象": [{"t": t(6), "Weather": "多雲"}, {"t": t(18), "Weather": "陰"}],
-                          "3小時降雨機率": [{"t": t(6), "ProbabilityOfPrecipitation": "10"}, {"t": t(12), "ProbabilityOfPrecipitation": "30"}],
-                          "相對濕度": [{"t": t(6), "RelativeHumidity": "88"}, {"t": t(12), "RelativeHumidity": "65"}]}}
-        self.assertEqual(morning.county_brief(data, "2026-12-25"), "新竹縣 多雲轉陰｜降雨 早10 午30 晚–%｜濕度 65–88%")
-        self.assertIsNone(morning.county_brief({}, "2026-12-25"))
+class Headline(unittest.TestCase):
+    """去重：結論行只講明天轉涼與分級，今日天氣與溫度只在五區格。"""
+    days = [{"date": "2026-12-25", "hi": 22}, {"date": "2026-12-26", "hi": 15}]
+
+    def test_cooling_and_grade_only(self):
+        self.assertEqual(insights.morning_headline(self.days, "2026-12-25", {"2026-12-26": 12.0}),
+                         "明天明顯轉涼，竹東高溫降約 7°，台北低溫 12°（預報達強烈大陸冷氣團）。")
+
+    def test_grade_without_cooling(self):
+        self.assertTrue(insights.morning_headline([], "2026-12-25", {"2026-12-26": 12.0}).startswith("明天台北低溫 12°"))
+
+    def test_nothing_to_say(self):
+        self.assertIsNone(insights.morning_headline([], "2026-12-25", {"2026-12-26": 18.0}))
 
 
 class Phrase(unittest.TestCase):

@@ -79,25 +79,6 @@ def county_overview(data, day, county="新竹縣"):
     return None
 
 
-def county_brief(data, day, county="新竹縣"):
-    """早報左下一行重點：天氣｜降雨機率（早午晚）｜濕度範圍。缺的欄位省略或寫「–」，全缺回 None。"""
-    el = data.get(county) or {}
-    def day_rows(name, key):
-        return [r[key] for r in el.get(name, [])
-                if (r.get("t") or "").startswith(day) and r.get(key) is not None and int(r["t"][11:13]) >= 6]
-    _, _, pops, wx, _ = county_summary(el, day)
-    rhs = [float(v) for v in day_rows("相對濕度", "RelativeHumidity")]
-    parts = []
-    if wx:
-        parts.append(wx[0] if wx[-1] == wx[0] else f"{wx[0]}轉{wx[-1]}")
-    if any(p is not None for p in pops):
-        parts.append("降雨 " + " ".join(f"{tag}{'–' if p is None else p}" for tag, p in zip("早午晚", pops)) + "%")
-    if rhs:
-        lo, hi = round(min(rhs)), round(max(rhs))
-        parts.append(f"濕度 {lo}%" if lo == hi else f"濕度 {lo}–{hi}%")
-    return f"{county} " + "｜".join(parts) if parts else None
-
-
 def mean(vals):
     vals = [v for v in vals if v is not None]
     return sum(vals) / len(vals) if vals else None
@@ -158,7 +139,7 @@ def font(size, weight="Regular"):
 
 INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
-UP = 130                                 # 上半部加高，讓雨量圖放大、地面圖下方放概況說明（4 行）
+UP = 130                                 # 上半部加高，讓雨量圖放大、左欄示意圖佔滿整欄
 BAR_STEP, BAR_HALF = 46, 21            # 長條中心間距／半寬：條寬 42、間隙 4，三條成一組
 JUDGE_PT, JUDGE_LINE = 24, 30            # 判讀字級／行高（≥ 分布圖柱上數字 24pt）
 JUDGE_MAX = 2                            # 判讀最多兩行、一行一句（瓜瓜 2026-12-24）
@@ -514,10 +495,10 @@ def draw_judgement(img, d, sentences):
         d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rain_summary=None, headline=None, judgement=None, sketch=None):
+def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
-    line = headline or rain_summary
+    line = headline              # 雨量摘要不進結論行，rain_summary 只用來標主要降雨區
     head_size, head_lines = fit_headline(ImageDraw.Draw(Image.new("RGB", (1080, 10))), line) if line else (25, [])
     shift = 30 * max(0, len(head_lines) - 1)   # 折兩行就把下方五區整體下移，不壓區名
     img = Image.new("RGB", (1080, 1360 + UP + shift), PANEL)
@@ -551,16 +532,10 @@ def render(path, now, regs, note, surface=None, rainmap=None, overview=None, rai
             # P1-2：五級圖例（微／少／中／多／強＋mm 範圍），畫在原圖右側已蓋白的空白處；
             # 不改原圖填色。舊的 16 色細色階 legend() 保留作函式備用，不再畫上圖。
             rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
-    # P1-2：雨勢摘要（今日最大雨量約 XXmm（地區）），全寬置中畫在雙圖下方、五區名稱上方；
-    # 26pt 會碰到 52pt 的區名，改用 24pt、y=704+UP（區名頂緣約 722+UP，留空隙）。
-    # 一句話結論與雨勢摘要共用同一行（build 已合併文字），避免壓到區名
+    # 結論行：全寬置中畫在雙圖下方、五區名稱上方；26pt 會碰到 52pt 的區名，用 25pt 以下、y=712+UP。
     for i, hl in enumerate(head_lines):
         d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) > 1 else 0)), hl,
-               font=font(head_size, "Bold"), fill="#1747A6" if headline else INK2, anchor="mm")
-    if overview:                            # 一行重點（county_brief），不放文字牆
-        d.text((16, 84 + scene.H + 14), "概況", font=font(26, "Bold"), fill=HEAD)
-        size = next((n for n in range(30, 21, -1) if d.textlength(overview, font=font(n)) <= SW - 32), 22)
-        d.text((16, 84 + scene.H + 50), wrap(d, overview, font(size), SW - 32, 1)[0], font=font(size), fill=INK2)
+               font=font(head_size, "Bold"), fill="#1747A6", anchor="mm")
     w = 1080 / 5
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
@@ -807,15 +782,12 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     note += f"。雨量圖 {issued:%m/%d %H:%M} 版" if issued else "。雨量圖時間不明"
     note += "。僅供參考，以中央氣象署官網為準"
     overview = county_overview(data, now.date().isoformat())
-    brief = county_brief(data, now.date().isoformat())
-    extra = {"overview": brief} if brief else {}     # overview 全文只給結論行／判讀用，圖上只放一行重點
-    tomorrow = (now + timedelta(days=1)).date().isoformat()
-    t_sums = {c: county_summary(data[c], tomorrow) for _, cs in REGIONS for c in cs if c in data}
+    extra = {}                  # overview 只給示意圖與規則判讀用，不上圖（瓜瓜 2026-12-24 去重裁決）
     # 竹東鄉鎮一週預報（forecast.json）：結論行的高溫降幅與預警文字共用同一份日資料、同一函式
     fc_days = (((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("insights") or {})
                .get("data") or {}).get("days") or []
     tp_lows = taipei_lows_from(load(os.path.join(outdir, "forecast.json"), {}))
-    headline = insights.headline(regs, regions(t_sums), overview or "", days=fc_days, today_iso=now.date().isoformat(), taipei=tp_lows)
+    headline = insights.morning_headline(fc_days, now.date().isoformat(), tp_lows)
     if headline:
         extra["headline"] = headline
     # P1-2：雨勢摘要（圖色估計，僅供參考）。雨量圖檔不存在／讀不到就沒有摘要，早報照做。
@@ -824,8 +796,6 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         summary = rain_summary_text(rain_max_from_image(rain_path))
         if summary:
             extra["rain_summary"] = summary
-            if extra.get("headline"):
-                extra["headline"] = extra["headline"] + summary
     try:    # 天氣示意要畫的元素：觀測讀不到就只畫輪廓與降雨機率
         obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
         extra["sketch"] = scene.facts(regs, obs.get("data") or [],
@@ -849,7 +819,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
         # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
-        for k in ("overview", "headline", "rain_summary", "judgement", "sketch"):
+        for k in ("headline", "rain_summary", "judgement", "sketch"):
             extra.pop(k, None)
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
