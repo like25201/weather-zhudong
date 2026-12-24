@@ -578,6 +578,21 @@ def merge_old(files, prevdir):
     return used
 
 
+def carry_cold(files, prevdir):
+    """把上一輪仍接得上的低溫時段併進本輪 hourly["earlier"]（持續時間判讀要看整段）。"""
+    sec = files["forecast.json"].get("hourly")
+    if not prevdir or not sec or not sec.get("ok") or sec.get("stale"):
+        return                                  # 沿用的舊段本來就帶著 earlier
+    try:
+        with open(os.path.join(prevdir, "forecast.json"), encoding="utf-8") as f:
+            old = json.load(f)["hourly"]
+    except Exception:
+        return
+    earlier = insights.cold_history(old, sec)
+    if earlier:
+        sec["earlier"] = earlier
+
+
 def main(outdir="site/data", prevdir=None):
     key = os.environ.get("CWA_API_KEY", "").strip()
     if not key:
@@ -630,6 +645,7 @@ def main(outdir="site/data", prevdir=None):
     else:
         files["typhoon.json"]["composites"] = {"ok": False, "fetched": now(), "error": "無降雨預報圖", "data": []}
     stale_used = merge_old(files, prevdir)
+    carry_cold(files, prevdir)
     if stale_used and prevdir and os.path.isdir(os.path.join(prevdir, "qpf")):
         # 沿用舊 maps/composites 時，圖檔也要跟著進站，否則標籤在、圖 404
         import shutil

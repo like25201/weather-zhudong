@@ -109,11 +109,51 @@ DUR_GAP = 3         # 相鄰預報點最多差幾小時仍算連續（超過就�
 DUR_STALE = 12      # 沿用的舊資料超過幾小時不用
 
 
-def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
-    """forecast.json 的 hourly 段 → 「竹東…連續約 N 小時在 13° 以下」；不成立或資料不足回 None。
+def _temp_points(rows):
+    """[{t, Temperature}] → [(時間, 氣溫或 None)]；時間讀不出的列略過。"""
+    from datetime import datetime
+    out = []
+    for r in rows or []:
+        try:
+            out.append((datetime.fromisoformat(r["t"]), _num(r.get("Temperature"))))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
 
-    只看現在這一小時起的預報。時數＝起點到第一個回到門檻以上的預報點；
-    到資料尾端或缺值仍未回溫，只能寫「至少」。取最早一段達 min_hours 的。
+
+def cold_history(old, sec, limit=DUR_LIMIT):
+    """上一輪的 hourly 段 → 本輪預報第一點之前、仍接得上的低溫尾段（含前面一個回溫點當起點證明）。
+
+    氣象署逐時預報只從發布時間起，低溫開始後起點會掉出資料；靠這段接回「整段」的起點。
+    """
+    try:
+        now_pts = _temp_points(sec["data"]["溫度"])
+        if not now_pts:
+            return []
+        first = min(t for t, _ in now_pts)
+        prev = dict(_temp_points(old.get("earlier")))
+        prev.update(_temp_points(old["data"]["溫度"]))
+        kept, after = [], first
+        from datetime import timedelta
+        for t in sorted((t for t in prev if t < first), reverse=True):
+            v = prev[t]
+            if v is None or after - t > timedelta(hours=DUR_GAP):
+                break
+            kept.append({"t": t.isoformat(), "Temperature": f"{v:g}"})
+            if v > limit:
+                break
+            after = t
+        return kept[::-1]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return []
+
+
+def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
+    """forecast.json 的 hourly 段 → 低溫持續時間一句話；不成立或資料不足回 None。
+
+    看整段（起點到最後一個 ≤limit 的預報點）是否達 min_hours，已開始的段也顯示。
+    時數＝起訖時間差。到資料尾端或缺值仍未回溫、或起點早於手上資料，只能寫「至少」。
+    取最早一段尚未結束且達門檻的。
     """
     from datetime import datetime, timedelta
     if not isinstance(sec, dict) or not sec.get("data"):
@@ -127,33 +167,40 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
     elif not sec.get("ok"):
         return None
     hour = now.replace(minute=0, second=0, microsecond=0)
-    pts = []
-    for r in sec["data"].get("溫度", []):
-        try:
-            t = datetime.fromisoformat(r["t"])
-            if t >= hour:
-                pts.append((t, _num(r.get("Temperature"))))
-        except (KeyError, TypeError, ValueError):
-            continue
-    pts.sort(key=lambda p: p[0])
+    merged = dict(_temp_points(sec.get("earlier")))
+    merged.update(_temp_points(sec["data"].get("溫度")))
+    pts = sorted(merged.items())
+
+    def md(t):
+        return f"{t.month}/{t.day} {t.hour} 時"
 
     start = last = None
-    for t, v in pts + [(None, None)]:          # 尾端哨兵，收掉最後一段
+    head_unknown = False                       # 起點就是手上第一筆：實際可能更早開始
+    for i, (t, v) in enumerate(pts + [(None, None)]):   # 尾端哨兵，收掉最後一段
         joined = start is not None and t is not None and t - last <= timedelta(hours=DUR_GAP)
         if joined and v is not None and v <= limit:
             last = t
             continue
         if start is not None:
             warmed = joined and v is not None
-            hours = round(((t if warmed else last) - start).total_seconds() / 3600)
-            if hours >= min_hours:
-                since = "從現在起" if start <= hour else f" {start.month}/{start.day} {start.hour} 時起"
-                about = f"連續約 {hours} 小時" if warmed else f"連續至少約 {hours} 小時"
-                tail = "" if warmed else f"（預報只看到 {last.month}/{last.day} {last.hour} 時）"
-                return f"竹東{since}{about}在 {limit}° 以下{tail}"
+            total = round((last - start).total_seconds() / 3600)
+            if total >= min_hours and last >= hour:
+                open_end = "" if warmed else f"（預報只看到 {md(last)}）"
+                least = "" if warmed else "至少"
+                if start >= hour:
+                    return f"竹東自 {md(start)}起連續{least}約 {total} 小時在 {limit}° 以下{open_end}"
+                done = round((hour - start).total_seconds() / 3600)
+                done_least = "至少" if head_unknown else ""
+                if head_unknown:
+                    least = "至少"
+                head = f"竹東已連續{done_least}約 {done} 小時在 {limit}° 以下"
+                if warmed:
+                    return f"{head}，預計到 {md(last)}、整段{least}約 {total} 小時"
+                return f"{head}，整段{least}約 {total} 小時{open_end}"
             start = None
         if t is not None and v is not None and v <= limit:
             start = last = t
+            head_unknown = i == 0
     return None
 
 
