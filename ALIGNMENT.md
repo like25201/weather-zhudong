@@ -257,6 +257,7 @@
 - 做了什麼：`scripts/scene.py`（早報自繪示意）、`morning.py`（概況一行、判讀兩行、五區體感詞）、`scripts/coldalert.py`、`scripts/evening.py`、workflow 加兩步。合併進 main 才會上線。
 - 2026-12-24 去重（瓜瓜裁決，預覽未合併）：早報不再放概況行；結論行改用 `insights.morning_headline`（只講明天轉涼與分級，網站仍用 `headline`）；示意圖拉高佔滿左欄。預覽 `docs/preview/20261224/morning-dedup-preview.jpg`。
 - 2026-12-24 Liu 定版回饋（預覽未合併）：沿用去重版，只拿掉「冷高壓偏強」判讀句、五區圖示齊高。預覽 `docs/preview/20261224/morning-final-preview.jpg`。
+- 2026-12-24 約 22 時：Liu 同意合併進 main。
 - 測試：`python -m unittest discover -s tests` 312 項全過（本機，裝 Noto CJK）。
 - 改掉的舊測試：test_fix12 兩項判讀面板測試（3 行改 2 行、「台灣」標示改為示意圖底線）。
 - 舊地面圖函式（surface_chart、stylize_surface、annotate_surface、surface_note）build 已不呼叫，尚未刪。
