@@ -6,6 +6,7 @@ import hashlib
 import json, math, os, re, shutil, sys, urllib.error, urllib.parse, urllib.request, uuid
 from datetime import datetime, time as clock, timedelta
 
+import feel
 import fetch
 import insights
 import notify
@@ -534,16 +535,18 @@ def draw_judgement(img, d, sentences):
         d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None, duration=None):
+def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None, duration=None, home=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
     line = headline              # 雨量摘要不進結論行，rain_summary 只用來標主要降雨區
     head_size, head_lines = fit_headline(ImageDraw.Draw(Image.new("RGB", (1080, 10))), line) if line else (25, [])
-    if duration:                 # 低溫持續時間另起一行，字級跟結論行；太長就縮，不切字
+    for extra_line in (home, duration):   # 竹東體感、低溫持續各另起一行，字級跟結論行；太長就縮，不切字
+        if not extra_line:
+            continue
         probe = ImageDraw.Draw(Image.new("RGB", (1080, 10)))
-        while head_size > 20 and probe.textlength(duration, font=font(head_size, "Bold")) > 1000:
+        while head_size > 20 and probe.textlength(extra_line, font=font(head_size, "Bold")) > 1000:
             head_size -= 1
-        head_lines = head_lines + wrap(probe, duration, font(head_size, "Bold"), 1000, 2)
+        head_lines = head_lines + wrap(probe, extra_line, font(head_size, "Bold"), 1000, 2)
     shift = 30 * max(0, len(head_lines) - 1)   # 折兩行就把下方五區整體下移，不壓區名
     img = Image.new("RGB", (1080, 1360 + UP + shift), PANEL)
     d = ImageDraw.Draw(img)
@@ -578,7 +581,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
             rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
     # 結論行：全寬置中畫在雙圖下方、五區名稱上方；26pt 會碰到 52pt 的區名，用 25pt 以下、y=712+UP。
     for i, hl in enumerate(head_lines):
-        d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) == 2 and not duration else 0)), hl,
+        d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) == 2 and not (duration or home) else 0)), hl,
                font=font(head_size, "Bold"), fill="#1747A6", anchor="mm")
     w = 1080 / 5
     for i, r in enumerate(regs):
@@ -618,6 +621,8 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
     d.line([20, 1252 + UP + shift, 1060, 1252 + UP + shift], fill="#B9BEC2", width=2)
     # P1-4：頁腳 20pt → 24pt，超過一行就折成兩行（寬 1040px、最多 3 行）。
     footer = f"長條為各時段降雨機率（%，非雨量）・各區為縣市平均・資料：中央氣象署・{note}"
+    if home:
+        footer += "。體感：Open-Meteo（DWD ICON）模式估算，CC BY 4.0"
     top = 1276 + UP + shift
     for line in wrap(d, footer, font(24), 1040, 3):
         d.text((540, top), line, font=font(24), fill=GRAY, anchor="mm")
@@ -834,6 +839,11 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     headline = insights.morning_headline(fc_days, now.date().isoformat(), tp_lows)
     if headline:
         extra["headline"] = headline
+    home = feel.today_line(load(os.path.join(outdir, "forecast.json"), {}), feel.load(outdir), now,
+                           tp_lows.get(now.date().isoformat()))
+    if home:
+        extra["home"] = home
+        print("早報：", home)
     lasting = insights.cold_duration((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"), now)
     if lasting:
         extra["duration"] = lasting
@@ -866,7 +876,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
         # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
-        for k in ("headline", "rain_summary", "judgement", "sketch", "duration"):
+        for k in ("headline", "rain_summary", "judgement", "sketch", "duration", "home"):
             extra.pop(k, None)
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
@@ -916,7 +926,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 print("低溫特報表資料讀不到：", source, type(e).__name__)
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "warn_charts": warn_charts,
-                      "headline": extra.get("headline"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
+                      "headline": extra.get("headline"), "home": extra.get("home"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
                       "warning_sent_items": (state or {}).get("warning_sent_items") or [],

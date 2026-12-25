@@ -120,6 +120,12 @@ jobs:
         continue-on-error: true
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      # 竹東體感（Open-Meteo 模式估算）：早晚報用；抓不到就不寫那句，不擋部署
+      - name: 竹東體感
+        if: steps.fetch.outcome == 'success'
+        run: python scripts/feel.py site/data
+        continue-on-error: true
+        timeout-minutes: 1
       # 氣象署低溫特報即時推播（新發布或燈號升級才推一則）；放在抓取後（要台北預報對照），失敗不擋部署
       - uses: actions/cache/restore@v6
         with:

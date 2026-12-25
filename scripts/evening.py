@@ -6,6 +6,7 @@ import os, sys, uuid
 from datetime import datetime, time as clock, timedelta
 
 import coldalert
+import feel
 import fetch
 import insights
 import morning
@@ -45,14 +46,14 @@ def _rows(hourly, element, key, day):
             yield int(t[11:13]), v
 
 
-def home_lines(hourly, day):
+def home_lines(hourly, day, felt=None):
     """明天竹東：高低溫、溫差、各時段降雨機率（取自逐時預報，和網站逐時表同一份）。"""
     temps = list(_rows(hourly, "溫度", "Temperature", day))
     hours = [h for h, _ in temps]
     # 清晨和午後都要有值，才能說是整天的高低溫
     if hours and min(hours) <= 6 and max(hours) >= 15:
         lo, hi = min(v for _, v in temps), max(v for _, v in temps)
-        out = [f"氣溫 {lo:g}–{hi:g}°，溫差 {hi - lo:g}°"]
+        out = [f"氣溫 {lo:g}–{hi:g}°，溫差 {hi - lo:g}°" + (f"，{felt}" if felt else "")]
     else:
         out = ["氣溫：明天整天的逐時資料不齊，不寫高低溫"]
     pops = list(_rows(hourly, "3小時降雨機率", "ProbabilityOfPrecipitation", day))
@@ -142,7 +143,7 @@ def region_lines(key, day, get):
     return out
 
 
-def compose(fc, now, key, get):
+def compose(fc, now, key, get, felt_doc=None):
     """回傳 (訊息, 竹東預報是否至少有一份)。"""
     fc = fc or {}
     day = (now + timedelta(days=1)).date().isoformat()
@@ -153,7 +154,9 @@ def compose(fc, now, key, get):
     except Exception:
         days = []
     lines = [f"天氣晚報｜明天 {md(day)} 竹東{hnote}"]
-    lines += home_lines(hourly, day)
+    value = feel.lowest(felt_doc, day, 0, now)          # 和氣溫同一段：明天 0–23 時
+    felt = None if value is None else feel.phrase(value, morning.taipei_lows_from(fc).get(day))
+    lines += home_lines(hourly, day, felt)
     lines.append(cold_line(morning.taipei_lows_from(fc), day))
     lasting = insights.cold_duration(fc.get("hourly"), now)
     if lasting:
@@ -162,7 +165,8 @@ def compose(fc, now, key, get):
     lines.append(alert_line(key, now, get))
     lines.append("")
     lines += region_lines(key, day, get)
-    lines.append("資料：中央氣象署")
+    used = felt and any(felt in ln for ln in lines)
+    lines.append("資料：中央氣象署" + ("；體感：Open-Meteo 模式（CC BY 4.0）" if used else ""))
     return "\n".join(lines), bool(hourly or weekly)
 
 
@@ -183,7 +187,8 @@ def run(datadir, state_path, env, now, get=fetch.get, send=notify.push):
             print(f"晚報：今晚已失敗 {MAX_TRIES} 次，不再重試")
             return False
     text, has_home = compose(morning.load(os.path.join(datadir, "forecast.json")), now,
-                             env.get("CWA_API_KEY", "").strip(), get)
+                             env.get("CWA_API_KEY", "").strip(), get,
+                             feel.load(datadir))
     if mode == "preview":
         print(text)
         return False
