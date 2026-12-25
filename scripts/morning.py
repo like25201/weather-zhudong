@@ -115,11 +115,37 @@ def kind(r):
     return "sun" if share("晴") > 0.5 else "suncloud"
 
 
+def rain_slots(r):
+    """(天氣現象含「雨」的時段數, 總時段數)；區域的 wx 是各縣市各時段串起來的。"""
+    wx = r.get("wx") or []
+    return sum("雨" in w for w in wx), len(wx)
+
+
+def central_south_word(r, base):
+    """中～屏專用（2026-12-25 任務卡 20261225-01）：九個縣市併成一格，山區一處有雨或清晨濕度高
+    就整格寫濕冷並不成立。濕度 ≥80% 且過半時段有雨才寫濕冷；降雨機率不單獨成立濕冷。"""
+    if base != "濕冷":
+        return base
+    wet, total = rain_slots(r)
+    damp = r.get("rh") is not None and r["rh"] >= 80
+    if damp and total and wet * 2 > total:
+        return base
+    hi = r["hi"]
+    lo = hi if r.get("lo") is None else r["lo"]
+    if lo > 14 and hi > 18:
+        return "稍涼"
+    if lo <= 12 and hi - lo >= 5:
+        return "夜晨寒冷"
+    return "偏冷" if damp or wet else "乾冷"
+
+
 def phrase(r):
     """五區格子的體感詞（只用在五區；結論行與預警仍用 insights.region_phrase）。
     有雨、清晨 ≤12° 或 ≥22° 沿用原詞；高低差 ≥7° 寫「溫差稍大」；
     清晨 17–19°、白天 22–28°、濕度 <80% 寫「涼爽舒適」。"""
     base = insights.region_phrase(r)
+    if r.get("name") == "中～屏":
+        base = central_south_word(r, base)
     lo, hi, rh = r.get("lo"), r.get("hi"), r.get("rh")
     if lo is None or hi is None:
         return base
