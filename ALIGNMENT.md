@@ -264,9 +264,9 @@
 - 未驗證：真實氣象署資料、W-C0033-004 欄位與燈號寫法、LINE 實收、GitHub Actions 執行與狀態快取。
 - 上線注意：push 到 main 那一輪，低溫特報若仍生效會立刻推一則；晚報在 push 觸發時只印不傳。
 
-## 2026-12-24 寒冷持續時間判讀（任務 20261224-03，claude/ 分支，未合併）
+## 2026-12-24 寒冷持續時間判讀（任務 20261224-03，已合併上線）
 
 - 規則（`insights.cold_duration`，依瓜瓜 23:11 裁決）：竹東逐時預報，氣溫 ≤13° 的整段（起點到最後一個 ≤13° 預報點，起訖時間差）滿 24 小時才顯示，已開始的段也顯示。未開始「竹東自 M/D H 時起連續約 N 小時在 13° 以下」；已開始「竹東已連續約 X 小時在 13° 以下，預計到 M/D H 時、整段約 N 小時」。回溫點看不到寫「至少」。相鄰點差超過 3 小時、缺值、沿用超過 12 小時的舊資料不推算。
 - 起點保留：逐時預報只從發布時間起，`fetch.carry_cold` 把上一輪仍接得上的低溫尾段寫進 `forecast.json` 的 `hourly.earlier`（來源是較早的預報值，非實測）；接不上時寫「已連續至少約」。
 - 對照：任務板貼的 12/24 23:11 真實逐時資料，手算 12/25 16 時～12/28 09 時＝65 小時，程式一致（tests/test_duration.py `BoardData`）。
-- 預覽：`docs/preview/20261224/duration-{morning,started}-preview.jpg`、`duration-evening-preview.txt`（只有低溫持續句與逐時氣溫是真資料）。Liu 拍板前不合併。
+- 預覽：`docs/preview/20261224/duration-{morning,started}-preview.jpg`、`duration-evening-preview.txt`（只有低溫持續句與逐時氣溫是真資料）。2026-12-25 經 Liu 同意合併（main af454c6）。
