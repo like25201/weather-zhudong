@@ -8,3 +8,5 @@ history/
 towns/
 coldalert-state.json
 evening-state.json
+evening-cards/
+evening-pending.json

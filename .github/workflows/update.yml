@@ -201,7 +201,7 @@ jobs:
             nowcast-state.json
             nowcast-score.json
           key: notify-state-${{ github.run_id }}-${{ github.run_attempt }}
-      # 天氣晚報（19:00–21:00 推一則 LINE）；要在抓取之後，失敗不擋部署。push 觸發只預覽不傳
+      # 天氣晚報（19:00–21:00 推一次 LINE）分兩步：這裡組內容、產圖放進網站；部署後才傳（LINE 圖片要公開網址）
       - uses: actions/cache/restore@v6
         with:
           path: evening-state.json
@@ -209,20 +209,26 @@ jobs:
           restore-keys: evening-
         continue-on-error: true
         timeout-minutes: 2
-      - name: 天氣晚報
-        run: python scripts/evening.py site/data evening-state.json
+      - uses: actions/cache/restore@v6
+        with:
+          path: evening-cards
+          key: evening-cards-${{ github.run_id }}
+          restore-keys: evening-cards-
+        continue-on-error: true
+        timeout-minutes: 2
+      - id: ebuild
+        name: 天氣晚報產圖
+        run: python scripts/evening.py build site/data evening-state.json evening-cards evening-pending.json
         continue-on-error: true
         timeout-minutes: 3
         env:
           CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
-          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
-          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
           EVENING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.evening || 'auto' }}
       - uses: actions/cache/save@v6
-        if: always() && hashFiles('evening-state.json') != ''
+        if: always() && steps.ebuild.outputs.pending == 'true' && hashFiles('evening-cards/*.jpg') != ''
         with:
-          path: evening-state.json
-          key: evening-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evening-cards
+          key: evening-cards-${{ github.run_id }}-${{ github.run_attempt }}
         continue-on-error: true
         timeout-minutes: 2
       # 換地點用的各鄉鎮預報：放在下雨通知之後
@@ -361,8 +367,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+      # 有晚報在等部署時，部署等待上限縮短（逾時就傳文字版），平常維持原本的 10 分鐘
       - id: deploy
         uses: actions/deploy-pages@v5
+        with:
+          timeout: ${{ steps.ebuild.outputs.pending == 'true' && '180000' || '600000' }}
+        timeout-minutes: ${{ fromJSON(steps.ebuild.outputs.pending == 'true' && '4' || '12') }}
         continue-on-error: true
       - name: 發布失敗，30 秒後再試
         if: steps.deploy.outcome == 'failure'
@@ -370,6 +380,29 @@ jobs:
       - id: deploy_retry
         if: steps.deploy.outcome == 'failure'
         uses: actions/deploy-pages@v5
+        with:
+          timeout: ${{ steps.ebuild.outputs.pending == 'true' && '180000' || '600000' }}
+        timeout-minutes: ${{ fromJSON(steps.ebuild.outputs.pending == 'true' && '4' || '12') }}
+      # always()：前面任何一步失敗（含抓取全滅、部署失敗）都照樣傳，傳不了圖就傳文字版
+      - name: 天氣晚報傳 LINE
+        if: always()
+        run: python scripts/evening.py send site/data evening-state.json evening-pending.json
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+          LINE_TOKEN: ${{ secrets.LINE_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+          SITE_URL: https://like25201.github.io/weather-zhudong/
+          DEPLOYED: ${{ steps.deploy.outcome == 'success' || steps.deploy_retry.outcome == 'success' }}
+          EVENING_MODE: ${{ github.event_name == 'push' && 'preview' || inputs.evening || 'auto' }}
+      - uses: actions/cache/save@v6
+        if: always() && hashFiles('evening-state.json') != ''
+        with:
+          path: evening-state.json
+          key: evening-${{ github.run_id }}-${{ github.run_attempt }}
+        continue-on-error: true
+        timeout-minutes: 2
       - name: 早報傳 LINE（發布成功後）
         if: steps.deploy.outcome == 'success' || steps.deploy_retry.outcome == 'success'
         run: python scripts/morning.py push morning
