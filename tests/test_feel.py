@@ -52,8 +52,8 @@ class Download(unittest.TestCase):
 class Value(unittest.TestCase):
     def test_lowest_of_window_rounded(self):
         d = doc(values={**{h: 9.0 for h in range(24)}, 2: -1.0, 7: 2.5})
-        self.assertEqual(feel.lowest(d, "2026-12-26", 6, at(5, 40)), 3)
-        self.assertEqual(feel.lowest(d, "2026-12-26", 0, at(5, 40)), -1)
+        self.assertEqual(feel.lowest(d, "2026-12-26", 6, at(5, 40)), (3, "清晨"))
+        self.assertEqual(feel.lowest(d, "2026-12-26", 0, at(5, 40)), (-1, "凌晨"))
 
     def test_missing_hour_stale_or_absent_is_none(self):
         hole = {h: 3.0 for h in range(24) if h != 14}
@@ -62,19 +62,30 @@ class Value(unittest.TestCase):
         self.assertIsNone(feel.lowest(doc(fetched=at(5, d=25)), "2026-12-26", 6, at(5, 40)))
         self.assertIsNone(feel.lowest(None, "2026-12-26", 6, at(5, 40)))
 
+    def test_period_of_lowest_hour(self):
+        for hour, name in ((0, "凌晨"), (4, "凌晨"), (5, "清晨"), (8, "清晨"), (9, "上午"), (10, "上午"),
+                           (11, "中午"), (13, "中午"), (14, "下午"), (15, "下午"), (16, "傍晚"),
+                           (18, "傍晚"), (19, "晚上"), (23, "晚上")):
+            d = doc(values={**{h: 9.0 for h in range(24)}, hour: 2.0})
+            self.assertEqual(feel.lowest(d, "2026-12-26", 0, at(5, 40)), (2, name), hour)
+
+    def test_tie_takes_earliest_hour(self):
+        d = doc(values={**{h: 9.0 for h in range(24)}, 18: 3.7, 19: 3.7, 20: 3.7})
+        self.assertEqual(feel.lowest(d, "2026-12-26", 6, at(5, 40)), (4, "傍晚"))
+
     def test_word_needs_cold_level_and_low_value(self):
-        self.assertEqual(feel.phrase(3, 10), "體感約 3° 嚴寒（模式估算）")
-        self.assertEqual(feel.phrase(6, 12), "體感約 6° 嚴寒（模式估算）")
-        self.assertEqual(feel.phrase(7, 12), "體感約 7° 寒冷（模式估算）")
-        self.assertEqual(feel.phrase(11, 10), "體感約 11°（模式估算）")
-        self.assertEqual(feel.phrase(3, 13), "體感約 3°（模式估算）")    # 只到大陸冷氣團
-        self.assertEqual(feel.phrase(3, None), "體感約 3°（模式估算）")
+        self.assertEqual(feel.phrase((3, "清晨"), 10), "清晨體感約 3° 嚴寒（模式估算）")
+        self.assertEqual(feel.phrase((6, "清晨"), 12), "清晨體感約 6° 嚴寒（模式估算）")
+        self.assertEqual(feel.phrase((7, "清晨"), 12), "清晨體感約 7° 寒冷（模式估算）")
+        self.assertEqual(feel.phrase((11, "清晨"), 10), "清晨體感約 11°（模式估算）")
+        self.assertEqual(feel.phrase((3, "清晨"), 13), "清晨體感約 3°（模式估算）")    # 只到大陸冷氣團
+        self.assertEqual(feel.phrase((3, "清晨"), None), "清晨體感約 3°（模式估算）")
 
 
 class Reports(unittest.TestCase):
     def test_morning_line(self):
         self.assertEqual(feel.today_line(forecast(), doc(), at(5, 40), 11),
-                         "竹東今天 8–11°，體感約 3° 嚴寒（模式估算）")
+                         "竹東今天 8–11°，清晨體感約 3° 嚴寒（模式估算）")
 
     def test_morning_omits_whole_line(self):
         self.assertIsNone(feel.today_line(forecast(), None, at(5, 40), 11))
@@ -102,7 +113,7 @@ class Reports(unittest.TestCase):
 
     def test_morning_build_passes_line_or_nothing(self):
         seen, state = self.build(doc())
-        self.assertEqual(seen["home"], "竹東今天 8–11°，體感約 3° 嚴寒（模式估算）")
+        self.assertEqual(seen["home"], "竹東今天 8–11°，清晨體感約 3° 嚴寒（模式估算）")
         self.assertEqual(state["home"], seen["home"])
         seen, state = self.build(None)
         self.assertNotIn("home", seen)
@@ -115,7 +126,7 @@ class Reports(unittest.TestCase):
 
     def test_evening_temperature_line(self):
         text = self.evening(doc("2026-12-27", fetched=at(18, 30)))
-        self.assertIn("氣溫 8–11°，溫差 3°，體感約 3° 嚴寒（模式估算）\n", text)
+        self.assertIn("氣溫 8–11°，溫差 3°，清晨體感約 3° 嚴寒（模式估算）\n", text)
         self.assertEqual(text.count("體感約"), 1)
         self.assertTrue(text.endswith("資料：中央氣象署；體感：Open-Meteo 模式（CC BY 4.0）"))
 

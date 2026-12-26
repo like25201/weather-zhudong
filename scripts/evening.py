@@ -154,8 +154,8 @@ def compose(fc, now, key, get, felt_doc=None):
     except Exception:
         days = []
     lines = [f"天氣晚報｜明天 {md(day)} 竹東{hnote}"]
-    value = feel.lowest(felt_doc, day, 0, now)          # 和氣溫同一段：明天 0–23 時
-    felt = None if value is None else feel.phrase(value, morning.taipei_lows_from(fc).get(day))
+    low = feel.lowest(felt_doc, day, 0, now)          # 和氣溫同一段：明天 0–23 時
+    felt = None if low is None else feel.phrase(low, morning.taipei_lows_from(fc).get(day))
     lines += home_lines(hourly, day, felt)
     lines.append(cold_line(morning.taipei_lows_from(fc), day))
     lasting = insights.cold_duration(fc.get("hourly"), now)

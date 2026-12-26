@@ -15,6 +15,8 @@ FILE = "feel.json"
 MAX_AGE = timedelta(hours=12)
 HEAVY = ("寒流", "強烈大陸冷氣團")                  # 只有這兩級才加重體感詞
 WORDS = ((6, "嚴寒"), (10, "寒冷"))                 # 體感（四捨五入後）≤6 嚴寒、≤10 寒冷
+# 最低體感出現時段（Liu 2026-12-26）：(該時段最後一個整點, 名稱)
+PERIODS = ((4, "凌晨"), (8, "清晨"), (10, "上午"), (13, "中午"), (15, "下午"), (18, "傍晚"), (23, "晚上"))
 
 
 def download(outdir, now, opener=urllib.request.urlopen):
@@ -49,7 +51,7 @@ def load(datadir):
 
 
 def lowest(doc, day, start_hour, now):
-    """day（YYYY-MM-DD）start_hour 時到 23 時的最低體感（四捨五入）。
+    """day（YYYY-MM-DD）start_hour 時到 23 時的最低體感，回 (四捨五入值, 時段名)；同值取最早那一小時。
     檔案超過 12 小時，或這段有任一小時缺值，回 None。"""
     try:
         if now - datetime.fromisoformat(doc["fetched"]) > MAX_AGE:
@@ -61,24 +63,27 @@ def lowest(doc, day, start_hour, now):
     hours = range(start_hour, 24)
     if any(h not in got for h in hours):
         return None
-    return math.floor(min(got[h] for h in hours) + 0.5)
+    hour = min(hours, key=got.get)          # 同值時 min 回最早的
+    period = next(name for last, name in PERIODS if hour <= last)
+    return math.floor(got[hour] + 0.5), period
 
 
-def phrase(value, taipei_low):
-    """「體感約 3° 嚴寒（模式估算）」。加重詞要同時有冷空氣等級與夠低的體感值。"""
+def phrase(low, taipei_low):
+    """low 是 lowest() 的結果。「清晨體感約 3° 嚴寒（模式估算）」。加重詞要同時有冷空氣等級與夠低的體感值。"""
+    value, period = low
     word = ""
     if insights.cold_level(taipei_low) in HEAVY:
         word = next((" " + w for limit, w in WORDS if value <= limit), "")
-    return f"體感約 {value}°{word}（模式估算）"
+    return f"{period}體感約 {value}°{word}（模式估算）"
 
 
 def today_line(fc, doc, now, taipei_low):
-    """早報用：「竹東今天 8–11°，體感約 3°（模式估算）」。氣溫（氣象署逐時預報）與體感
+    """早報用：「竹東今天 8–11°，清晨體感約 3°（模式估算）」。氣溫（氣象署逐時預報）與體感
     都取今天 6 時以後；任一邊缺就整句不寫（回 None）。"""
     day = now.date().isoformat()
-    value = lowest(doc, day, 6, now)
+    low = lowest(doc, day, 6, now)
     sec = (fc or {}).get("hourly") or {}
-    if value is None or not sec.get("ok") or sec.get("stale"):
+    if low is None or not sec.get("ok") or sec.get("stale"):
         return None
     temps = {}
     for r in (sec.get("data") or {}).get("溫度", []):
@@ -88,7 +93,7 @@ def today_line(fc, doc, now, taipei_low):
     # 早上和午後都要有值，才能說是今天的高低溫
     if not temps or min(temps) > 9 or max(temps) < 15:
         return None
-    return f"竹東今天 {min(temps.values()):g}–{max(temps.values()):g}°，{phrase(value, taipei_low)}"
+    return f"竹東今天 {min(temps.values()):g}–{max(temps.values()):g}°，{phrase(low, taipei_low)}"
 
 
 if __name__ == "__main__":
