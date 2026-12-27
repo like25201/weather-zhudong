@@ -4,6 +4,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 sys.path.insert(0, os.path.dirname(__file__))
 import fetch, insights, morning
+from test_morning import has_fonts
 
 TPE = fetch.TPE
 
@@ -147,6 +148,7 @@ class Panel(unittest.TestCase):
         h = 28 + morning.JUDGE_LINE * morning.JUDGE_MAX + 6
         self.assertGreaterEqual(scene.H - h, scene.SAFE_BOTTOM)
 
+    @unittest.skipUnless(has_fonts("Regular", "Bold"), "沒有 Pillow 或 Noto CJK 字型")
     def test_panel_two_lines_one_sentence_each(self):
         from PIL import Image, ImageDraw
         img = Image.new("RGB", (1080, 900), "#9fb8d0"); d = ImageDraw.Draw(img)
@@ -160,6 +162,7 @@ class Panel(unittest.TestCase):
 
 
 class Regression(unittest.TestCase):
+    @unittest.skipUnless(has_fonts("Regular", "Bold"), "沒有 Pillow 或 Noto CJK 字型")
     def test_headline_not_truncated_with_cold_clause(self):
         from PIL import Image, ImageDraw
         d = ImageDraw.Draw(Image.new("RGB", (1080, 10)))
@@ -179,6 +182,7 @@ class Regression(unittest.TestCase):
         src = open(morning.__file__, encoding="utf-8").read()
         self.assertIn("長條為各時段降雨機率（%，非雨量）", src)
 
+    @unittest.skipUnless(has_fonts("Regular", "Bold"), "沒有 Pillow 或 Noto CJK 字型")
     def test_bars_grouped_in_rendered_image(self):
         now = datetime(2026, 12, 23, 7, 0, tzinfo=TPE)
         mk = lambda n, p: {"name": n, "pops": p, "lo": 14, "hi": 19, "wx": ["多雲"], "rh": 70, "count": 1, "total": 1}

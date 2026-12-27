@@ -2,7 +2,9 @@
 import os, sys, unittest
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+sys.path.insert(0, os.path.dirname(__file__))
 import fetch, insights, morning, scene
+from test_morning import has_fonts
 
 NOW = datetime(2026, 12, 25, 5, 45, tzinfo=fetch.TPE)
 NE = [{"name": f"s{i}", "lat": 25.0, "lon": 121.5, "wdir": 45, "wind": 6, "pres": 1027.0, "gust": 12} for i in range(24)]
@@ -32,6 +34,7 @@ class Sketch(unittest.TestCase):
         f = scene.facts([reg("北、桃", 14, 18, (20, 20, 20))], NE, NOW, "", NOW)
         self.assertFalse(f["windward"])
 
+    @unittest.skipUnless(has_fonts("Regular", "Bold"), "沒有 Pillow 或 Noto CJK 字型")
     def test_draw(self):
         from PIL import Image
         img = Image.new("RGB", (1080, 900), "#FFFFFF")
