@@ -13,7 +13,10 @@ real = json.load(open(sys.argv[1], encoding="utf-8")) if len(sys.argv) > 1 else 
 FAKE = {"臺北市": (11, 14), "新北市": (9, 14), "桃園市": (10, 13), "新竹市": (11, 13), "新竹縣": (8, 13), "苗栗縣": (10, 14)}
 counties = [c for _, cs in morning.REGIONS for c in cs]
 temps = {c: tuple(real.get(c) or FAKE.get(c, (13, 21))) for c in counties}
-label = "假資料版面示意" if not set(counties) <= set(real) else "縣市低高溫為真值、其餘假資料"
+TAG = "OPENMETEO" if len(sys.argv) > 2 and sys.argv[2] == "open-meteo" else "FAKE"
+OM = len(sys.argv) > 2 and sys.argv[2] == "open-meteo"      # 第二參數：覆蓋值是 Open-Meteo 所在地值
+label = ("六縣市為 Open-Meteo 所在地值（非氣象署）、其餘假資料" if OM else
+         "假資料版面示意" if not set(counties) <= set(real) else "縣市低高溫為真值、其餘假資料")
 now = datetime(2026, 12, 27, 5, 40, tzinfo=fetch.TPE)
 today, tomorrow = "2026-12-27", "2026-12-28"
 
@@ -48,20 +51,20 @@ data = morning.counties(records())
 regs = morning.regions({c: morning.county_summary(data[c], today) for c in counties})
 sketch = scene.facts(regs, stations, now, "", now)
 sketch["quiet_pressure"] = True
-morning.render(os.path.join(HERE, "morning-FAKE.jpg"), now, regs, label, sketch=sketch,
+morning.render(os.path.join(HERE, f"morning-{TAG}.jpg"), now, regs, label, sketch=sketch,
                headline=f"【{label}】今天台北低溫 10°（預報達寒流）。",
                judgement=synoptic.judge(stations, hourly["data"], "", now, obs_time=now, cold_wave=True),
                radiative=insights.radiative_cooling(hourly, tomorrow, now))
 card = {}
 evening.compose(fc, now.replace(hour=19, minute=0), "k", records, None, card)
 card["alert"] = {"state": "unknown"}
-eveningcard.draw(card, label).save(os.path.join(HERE, "evening-card-FAKE.jpg"), "JPEG", quality=90)
-insights.render_distribution(os.path.join(HERE, "site-distribution-FAKE.jpg"),
+eveningcard.draw(card, label).save(os.path.join(HERE, f"evening-card-{TAG}.jpg"), "JPEG", quality=90)
+insights.render_distribution(os.path.join(HERE, f"site-distribution-{TAG}.jpg"),
                              morning.distribution_periods(data, today), label)
-insights.render_outlook(os.path.join(HERE, "site-outlook-FAKE.jpg"), [("竹東", [{"date": today, "lo": 6, "hi": 12, "pop": 10}, {"date": tomorrow, "lo": 6, "hi": 12, "pop": 10}])]
+insights.render_outlook(os.path.join(HERE, f"site-outlook-{TAG}.jpg"), [("竹東", [{"date": today, "lo": 8 if OM else 6, "hi": 13 if OM else 12, "pop": 10}, {"date": tomorrow, "lo": 6, "hi": 12, "pop": 10}])]
                         + morning.outlook_region_days(data, now), label)
 for n in ("morning", "evening-card"):          # 手機寬度縮圖
     from PIL import Image
-    with Image.open(os.path.join(HERE, n + "-FAKE.jpg")) as m:
-        m.resize((360, round(m.height * 360 / m.width)), Image.LANCZOS).save(os.path.join(HERE, n + "-FAKE-phone.jpg"), quality=90)
+    with Image.open(os.path.join(HERE, f"{n}-{TAG}.jpg")) as m:
+        m.resize((360, round(m.height * 360 / m.width)), Image.LANCZOS).save(os.path.join(HERE, f"{n}-{TAG}-phone.jpg"), quality=90)
 print(label, [(r["name"], r["lo"], r["hi"], morning.phrase(r)) for r in regs])

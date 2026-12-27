@@ -227,9 +227,13 @@ def _window(rows, key, start, end):
 
 
 def radiative_cooling(sec, day, now):
-    """竹東逐時預報 → day（YYYY-MM-DD）清晨的輻射冷卻句。晴、風弱、乾三條件齊備才寫，缺一項或缺資料回 None。"""
+    """竹東逐時預報 → day（YYYY-MM-DD）清晨的輻射冷卻句。晴、風弱、乾三條件齊備才寫，缺一項或缺資料回 None。
+    不論寫不寫都把三項實際值印進 log（瓜瓜 2026-12-27：之後調門檻要有依據）。"""
+    def silent(why):
+        print(f"輻射冷卻判定 {day}：{why}，不寫")
+
     if not isinstance(sec, dict) or not sec.get("data") or not sec.get("ok") or sec.get("stale"):
-        return None
+        return silent("竹東逐時預報缺或為舊資料")
     try:
         start = datetime.fromisoformat(f"{day}T00:00:00").replace(tzinfo=now.tzinfo)
         end = start + timedelta(hours=6)
@@ -237,23 +241,28 @@ def radiative_cooling(sec, day, now):
         wind = _window(data.get("風速"), "WindSpeed", start, end)
         dew = _window(data.get("露點溫度"), "DewPoint", start, end)
         temps = _window(data.get("溫度"), "Temperature", start, end)
-        sky, covered = [], start
+        sky, covered, gap = [], start, False
         for r in sorted(data.get("天氣現象") or [], key=lambda r: r.get("t") or ""):
             a = datetime.fromisoformat(r["t"])
             b = datetime.fromisoformat(r["end"]) if r.get("end") else a + timedelta(hours=3)
             if b > start and a < end:
-                if a > covered:
-                    return None
+                gap = gap or a > covered
                 covered = max(covered, b)
                 sky.append(r.get("Weather"))
     except (KeyError, TypeError, ValueError):
-        return None
-    if not (wind and dew and temps and sky) or covered < end:
-        return None
-    w, d = max(v for _, v in wind), max(v for _, v in dew)
-    if w > RAD_WIND or d > RAD_DEW or any(x not in RAD_SKY for x in sky):
-        return None
+        return silent("資料格式讀不出")
+    sky_ok = bool(sky) and not gap and covered >= end
+    w = max(v for _, v in wind) if wind else None
+    d = max(v for _, v in dew) if dew else None
+    checks = (("天氣", "、".join(str(x) for x in sky) if sky_ok else "缺資料",
+               sky_ok and all(x in RAD_SKY for x in sky)),
+              ("風速最高", "缺資料" if w is None else f"{w:g} m/s", w is not None and w <= RAD_WIND),
+              ("露點最高", "缺資料" if d is None else f"{d:g}°", d is not None and d <= RAD_DEW))
+    values = "；".join(f"{n} {v}（{'符合' if ok else '不符'}）" for n, v, ok in checks)
+    if not all(ok for _, _, ok in checks) or not temps:
+        return silent(values + ("" if temps else "；氣溫缺資料"))
     lo = min(v for _, v in temps)
+    print(f"輻射冷卻判定 {day}：{values}，寫")
     return f"明天清晨竹東 {lo:g}° 有輻射冷卻：天晴、風弱（{w:g} m/s 內）、空氣乾（露點 {d:g}° 內）"
 
 

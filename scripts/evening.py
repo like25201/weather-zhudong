@@ -149,8 +149,10 @@ def region_lines(key, day, get, card=None):
     card["regions"] = []
     try:
         data = morning.counties(get("F-D0047-089", key))
-        regs = morning.regions({c: morning.county_summary(data[c], day)
-                                for _, cs in morning.REGIONS for c in cs if c in data})
+        summaries = {c: morning.county_summary(data[c], day) for _, cs in morning.REGIONS for c in cs if c in data}
+        regs = morning.regions(summaries)
+        for line in morning.span_log(summaries):
+            print("晚報五區區間", line)
     except Exception as e:
         print("晚報：五區預報讀不到", type(e).__name__)
         return ["五區：縣市預報抓不到"]

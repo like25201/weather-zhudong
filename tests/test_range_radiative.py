@@ -1,5 +1,5 @@
 """任務 20261227-01：五區最低到最高（三處同值）、輻射冷卻句、寒流概況力道。資料皆為假資料。"""
-import os, sys, tempfile, unittest
+import contextlib, io, os, sys, tempfile, unittest
 from datetime import datetime, timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import evening, fetch, insights, morning, synoptic
@@ -60,6 +60,10 @@ class Range(unittest.TestCase):
         noon = region(dict(dist)["中午"])
         self.assertEqual((noon["temp"], noon["hi"]), (12, 14))
 
+    def test_span_log_names_source_county(self):
+        line = morning.span_log({c: morning.county_summary(self.data[c], DAY) for c in TEMPS})[1]
+        self.assertTrue(line.startswith("竹、苗：最低 8（新竹縣）、最高 14（苗栗縣）；各縣市 新竹市 11/13"), line)
+
     def test_missing_is_none(self):
         self.assertEqual(morning.span([None], []), (None, None))
 
@@ -84,6 +88,13 @@ class Radiative(unittest.TestCase):
     def test_any_condition_missing_is_silent(self):
         for kw in ({"wind": 3}, {"dew": 11}, {"sky": "多雲時晴"}, {"sky": "陰"}, {"wind": ">= 11"}, {"dew": None}):
             self.assertIsNone(self.say(hourly(**kw)), kw)
+
+    def test_log_shows_which_condition_failed(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.say(hourly(wind=3))
+        self.assertIn("風速最高 3 m/s（不符）", out.getvalue())
+        self.assertIn("露點最高 6°（符合）", out.getvalue())
 
     def test_bad_or_partial_data_is_silent(self):
         for name in ("溫度", "風速", "露點溫度", "天氣現象"):
@@ -120,6 +131,12 @@ class ColdWave(unittest.TestCase):
         self.assertEqual(lines[0], "寒流影響：偏北風持續送冷空氣、空氣偏乾、清晨最冷")
         self.assertFalse(any(c.isdigit() for c in lines[0]))
         self.assertEqual(lines[1], "依據：氣壓 1028 hPa、20 站偏北風")
+
+    def test_dry_only_with_humidity_evidence(self):
+        fc = self.forecast()
+        del fc["相對濕度"]
+        lines = synoptic.judge(self.stations(), fc, "", self.now, obs_time=self.now, cold_wave=True)
+        self.assertNotIn("空氣偏乾", lines[0])
 
     def test_not_cold_wave_unchanged_and_no_data_no_claim(self):
         self.assertTrue(any(s.startswith("乾冷轉晴") for s in self.judge()))

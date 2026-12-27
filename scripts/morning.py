@@ -91,6 +91,21 @@ def span(lows, highs):
     return (round(min(lows)) if lows else None, round(max(highs)) if highs else None)
 
 
+def span_log(summaries):
+    """每區一行：最低/最高值、來自哪個縣市、各縣市原值（瓜瓜 2026-12-27：合併後用 Actions log 核對）。"""
+    show = lambda v: "缺" if v is None else f"{v:g}"
+    out = []
+    for name, counties_ in REGIONS:
+        got = {c: summaries[c] for c in counties_ if c in summaries}
+        lows = [(g[0], c) for c, g in got.items() if g[0] is not None]
+        highs = [(g[1], c) for c, g in got.items() if g[1] is not None]
+        lo = "最低 {0:g}（{1}）".format(*min(lows, key=lambda x: x[0])) if lows else "最低 缺"
+        hi = "最高 {0:g}（{1}）".format(*max(highs, key=lambda x: x[0])) if highs else "最高 缺"
+        each = "、".join(f"{c} {show(g[0])}/{show(g[1])}" for c, g in got.items()) or "無"
+        out.append(f"{name}：{lo}、{hi}；各縣市 {each}")
+    return out
+
+
 def regions(summaries):
     """summaries: {縣市: county_summary}。溫度＝區內最低到最高（不平均，低溫不被吃掉）；
     降雨機率與濕度＝各縣市平均；缺資料回 None，不補值。"""
@@ -829,6 +844,8 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     data = counties(records)
     summaries = {c: county_summary(data[c], now.date().isoformat()) for _, cs in REGIONS for c in cs if c in data}
     regs = regions(summaries)
+    for line in span_log(summaries):
+        print("早報五區區間", line)
     if any(r["hi"] is None for r in regs):
         # 只印名稱（公開資訊），方便查格式
         first = next(iter(data.values()), {})
