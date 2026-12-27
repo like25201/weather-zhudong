@@ -154,7 +154,7 @@ def region_lines(key, day, get, card=None):
     except Exception as e:
         print("晚報：五區預報讀不到", type(e).__name__)
         return ["五區：縣市預報抓不到"]
-    out = ["五區（明天 6 時後，縣市平均）"]
+    out = ["五區（明天 6 時後，區內最低到最高）"]
     for r in regs:
         if r["name"] == "中～屏":                 # 只記在 log，供核對體感詞依據
             wet, total = morning.rain_slots(r)
@@ -196,6 +196,10 @@ def compose(fc, now, key, get, felt_doc=None, card=None):
     card["lasting"] = lasting
     if lasting:
         lines.append(f"低溫持續：{lasting}")
+    cooling = insights.radiative_cooling(fc.get("hourly"), day, now)
+    card["radiative"] = cooling
+    if cooling:
+        lines.append(cooling)
     lines.append(trend_line(days, day, card) + wnote)
     lines.append(alert_line(key, now, get, card))
     lines.append("")

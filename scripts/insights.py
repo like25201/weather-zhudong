@@ -204,6 +204,59 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
     return None
 
 
+# 輻射冷卻三條件（任務 20261227-01）：清晨 00–06 時整段晴、風速都 ≤2 m/s、露點都 ≤10°C。
+RAD_SKY = ("晴", "晴時多雲")
+RAD_WIND = 2.0
+RAD_DEW = 10.0
+
+
+def _window(rows, key, start, end):
+    """[start, end] 內的 (時間, 值)；前後半段都要有點、不得缺值，否則回 None。"""
+    got = []
+    for r in rows or []:
+        try:
+            t = datetime.fromisoformat(r["t"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if start <= t <= end:
+            got.append((t, _num(r.get(key))))
+    mid = start + (end - start) / 2
+    if not got or any(v is None for _, v in got) or min(got)[0] >= mid or max(got)[0] < mid:
+        return None
+    return got
+
+
+def radiative_cooling(sec, day, now):
+    """竹東逐時預報 → day（YYYY-MM-DD）清晨的輻射冷卻句。晴、風弱、乾三條件齊備才寫，缺一項或缺資料回 None。"""
+    if not isinstance(sec, dict) or not sec.get("data") or not sec.get("ok") or sec.get("stale"):
+        return None
+    try:
+        start = datetime.fromisoformat(f"{day}T00:00:00").replace(tzinfo=now.tzinfo)
+        end = start + timedelta(hours=6)
+        data = sec["data"]
+        wind = _window(data.get("風速"), "WindSpeed", start, end)
+        dew = _window(data.get("露點溫度"), "DewPoint", start, end)
+        temps = _window(data.get("溫度"), "Temperature", start, end)
+        sky, covered = [], start
+        for r in sorted(data.get("天氣現象") or [], key=lambda r: r.get("t") or ""):
+            a = datetime.fromisoformat(r["t"])
+            b = datetime.fromisoformat(r["end"]) if r.get("end") else a + timedelta(hours=3)
+            if b > start and a < end:
+                if a > covered:
+                    return None
+                covered = max(covered, b)
+                sky.append(r.get("Weather"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (wind and dew and temps and sky) or covered < end:
+        return None
+    w, d = max(v for _, v in wind), max(v for _, v in dew)
+    if w > RAD_WIND or d > RAD_DEW or any(x not in RAD_SKY for x in sky):
+        return None
+    lo = min(v for _, v in temps)
+    return f"明天清晨竹東 {lo:g}° 有輻射冷卻：天晴、風弱（{w:g} m/s 內）、空氣乾（露點 {d:g}° 內）"
+
+
 def _day_after(iso):
     from datetime import date, timedelta
     try:
@@ -511,13 +564,15 @@ def render_distribution(path, periods, stamp):
                 cx = x + bw // 2
                 d.text((cx, y + 42), r["name"], font=_font(36, "Bold"), fill=INK, anchor="mm")
                 temp = "–" if r.get("temp") is None else f"{round(r['temp'])}°"
-                d.text((cx, y + 112), temp, font=_font(DIST_TEMP_PT, "Bold"), fill=INK, anchor="mm")
+                if r.get("temp") is not None and r.get("hi") is not None and round(r["hi"]) != round(r["temp"]):
+                    temp = f"{round(r['temp'])}–{round(r['hi'])}°"      # 區內最低到最高；底色取低溫端
+                d.text((cx, y + 112), temp, font=_fit_font(d, temp, DIST_TEMP_PT, bw - 14), fill=INK, anchor="mm")
                 wx = (r.get("wx") or "").strip()
                 if wx:
                     d.text((cx, y + 178), wx,
                            font=_fit_font(d, wx, DIST_WX_PT, bw - 16), fill=INK, anchor="mm")
             y += box_h + gap
-        d.text((W // 2, H - 32), "資料來源：中央氣象署縣市預報（各區為縣市平均），僅供參考",
+        d.text((W // 2, H - 32), "資料來源：中央氣象署縣市預報（各區溫度為區內縣市最低到最高），僅供參考",
                font=_font(24), fill=SUB, anchor="mm")
         img.save(path, "JPEG", quality=88, optimize=True)
         return True
@@ -605,8 +660,8 @@ def render_outlook(path, region_days, stamp, reasons=None):
                        fill=INK if "未涵蓋" not in line else SUB, anchor="lm")
                 ly += 56
             y += card_h + 20
-        d.text((W // 2, H - 36), "竹東為鄉鎮一週預報、各區為縣市平均；無資料為預報未涵蓋。來源：中央氣象署，僅供參考",
-               font=_fit_font(d, "竹東為鄉鎮一週預報、各區為縣市平均；無資料為預報未涵蓋。來源：中央氣象署，僅供參考",
+        d.text((W // 2, H - 36), "竹東為鄉鎮預報、各區取區內最低到最高；無資料＝未涵蓋。來源：中央氣象署，僅供參考",
+               font=_fit_font(d, "竹東為鄉鎮預報、各區取區內最低到最高；無資料＝未涵蓋。來源：中央氣象署，僅供參考",
                               24, W - 48, "Regular"), fill=SUB, anchor="mm")
         img.save(path, "JPEG", quality=88, optimize=True)
         return True

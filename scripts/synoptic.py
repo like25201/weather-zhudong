@@ -163,12 +163,38 @@ def sentence_dry(f, skip):
     return None
 
 
-def judge(stations, hourly, overview, now, obs_time=None, windward_pop=None):
+def cold_wave_lines(mon, hp, f):
+    """寒流等級（任務 20261227-01）：第一行只講判讀、不放數字（溫度與降雨已在結論與五區）；
+    氣壓等依據退到第二行。沒有任何事實可講就回空清單，沿用一般判讀。"""
+    facts_ = []
+    if mon and 10 <= mon[2] <= 80:
+        facts_.append("偏北風持續送冷空氣")
+    p12 = [p for a, _, p in f["pops"] if a <= f["pops"][0][0] + timedelta(hours=9)] if f["pops"] else []
+    if p12 and max(p12) >= 50:
+        facts_.append("有雨濕冷")
+    elif p12 and max(p12) <= 20 and f["rh"] is not None and f["rh"] <= 75:
+        facts_.append("空氣偏乾")
+    if f["temps"] and min(f["temps"], key=lambda x: x[1])[0].hour <= 8:
+        facts_.append("清晨最冷")
+    if not facts_:
+        return []
+    out = ["寒流影響：" + "、".join(facts_)]
+    proof = ([f"氣壓 {hp:.0f} hPa"] if hp is not None else []) + ([f"{mon[0]} 站偏北風"] if mon else [])
+    if proof:
+        out.append("依據：" + "、".join(proof))
+    return out
+
+
+def judge(stations, hourly, overview, now, obs_time=None, windward_pop=None, cold_wave=False):
     """回傳判讀句清單（依優先順序）。測站資料超過 2 小時沒更新或抓取時間未知就不用氣壓與風；每句帶依據數字，沒依據不生成。"""
     fresh = bool(stations) and obs_time is not None and now - obs_time <= STALE
     mon = monsoon(stations) if fresh else None
     hp = high_pressure(stations) if fresh else None
     f = forecast_facts(hourly, now)
+    if cold_wave:
+        lines = cold_wave_lines(mon, hp, f)
+        if lines:
+            return lines
     out = []
     high = sentence_high(hp, mon, f)
     front = sentence_front(overview, f, now)

@@ -104,7 +104,10 @@ def draw(img, origin, f, font):
     if f["pops"]:
         drawn.append("pops")
 
-    if f["pressure"] is not None:
+    if f["pressure"] is not None and f.get("quiet_pressure"):      # 寒流時氣壓退第二層：小灰字
+        d.text((16, 108), f"氣壓 {f['pressure']:.0f} hPa", font=font(20, "Regular"), fill=SUB, anchor="lm")
+        drawn.append("pressure")
+    elif f["pressure"] is not None:
         d.rounded_rectangle([14, 78, 244, 138], 14, fill="#FFFFFF", outline=COAST, width=2)
         d.text((129, 108), f"氣壓 {f['pressure']:.0f} hPa", font=font(30, "Bold"), fill=INK, anchor="mm")
         drawn.append("pressure")

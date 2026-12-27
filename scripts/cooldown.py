@@ -170,7 +170,7 @@ def build(outdir, statedir, morningdir, now, mode, key, get_records=None, draw=r
     name = f"cool-{now:%Y%m%d}-{now:%H%M}.jpg"
     hist = os.path.join(statedir, "hist")
     os.makedirs(hist, exist_ok=True)
-    draw(os.path.join(hist, name), res, f"降雨機率為全天最高・各區為縣市平均・資料：中央氣象署・產圖 {now:%m/%d %H:%M}", now)
+    draw(os.path.join(hist, name), res, f"降雨機率為全天最高・溫度為區內最低到最高・資料：中央氣象署・產圖 {now:%m/%d %H:%M}", now)
     morning.dump(state_path, {"date": today, "decided": mode == "auto", "triggered": res["triggered"],
                               "name": name, "sent": False, **decision})
     return True

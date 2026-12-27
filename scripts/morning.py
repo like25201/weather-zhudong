@@ -85,18 +85,25 @@ def mean(vals):
     return sum(vals) / len(vals) if vals else None
 
 
+def span(lows, highs):
+    """區內縣市的 (最低溫最小值, 最高溫最大值)，四捨五入；沒資料回 None。五區早晚報與網站圖共用（任務 20261227-01）。"""
+    lows, highs = [v for v in lows if v is not None], [v for v in highs if v is not None]
+    return (round(min(lows)) if lows else None, round(max(highs)) if highs else None)
+
+
 def regions(summaries):
-    """summaries: {縣市: county_summary}。區域值＝各縣市平均；缺資料回 None，不補值。"""
+    """summaries: {縣市: county_summary}。溫度＝區內最低到最高（不平均，低溫不被吃掉）；
+    降雨機率與濕度＝各縣市平均；缺資料回 None，不補值。"""
     out = []
     for name, counties in REGIONS:
         got = [summaries[c] for c in counties if c in summaries]
-        lo, hi = mean(g[0] for g in got), mean(g[1] for g in got)
+        lo, hi = span([g[0] for g in got], [g[1] for g in got])
         pops = []
         for i in range(3):
             p = mean(g[2][i] for g in got)
             pops.append(None if p is None else int(p / 10 + 0.5) * 10)
         rh = mean(g[4] for g in got if len(g) > 4)
-        out.append({"name": name, "lo": None if lo is None else round(lo), "hi": None if hi is None else round(hi),
+        out.append({"name": name, "lo": lo, "hi": hi,
                     "pops": pops, "wx": [w for g in got for w in g[3]], "rh": rh,
                     "count": len(got), "total": len(counties)})
     return out
@@ -142,7 +149,7 @@ def central_south_word(r, base):
 
 def phrase(r):
     """五區格子的體感詞（只用在五區；結論行與預警仍用 insights.region_phrase）。
-    有雨、清晨 ≤12° 或 ≥22° 沿用原詞；高低差 ≥7° 寫「溫差稍大」；
+    有雨、低溫端 ≤14°（冷詞不被溫差詞蓋掉）或 ≥22° 沿用原詞；高低差 ≥7° 寫「溫差稍大」；
     清晨 17–19°、白天 22–28°、濕度 <80% 寫「涼爽舒適」。"""
     base = insights.region_phrase(r)
     if r.get("name") == "中～屏":
@@ -151,7 +158,7 @@ def phrase(r):
     if lo is None or hi is None:
         return base
     peak = max((p for p in r.get("pops", []) if p is not None), default=0)
-    if peak >= 40 or "雨" in " ".join(r.get("wx", [])) or lo <= 12 or lo >= 22:
+    if peak >= 40 or "雨" in " ".join(r.get("wx", [])) or lo <= 14 or lo >= 22:
         return base
     if hi - lo >= 7:
         return "溫差稍大"
@@ -535,12 +542,12 @@ def draw_judgement(img, d, sentences):
         d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
 
 
-def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None, duration=None, home=None):
+def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None, headline=None, judgement=None, sketch=None, duration=None, home=None, radiative=None):
     from PIL import Image, ImageDraw
     # P1-4：圖高 1300+UP → 1360+UP，多留一格給 24pt 兩行頁腳。
     line = headline              # 雨量摘要不進結論行，rain_summary 只用來標主要降雨區
     head_size, head_lines = fit_headline(ImageDraw.Draw(Image.new("RGB", (1080, 10))), line) if line else (25, [])
-    for extra_line in (home, duration):   # 竹東體感、低溫持續各另起一行，字級跟結論行；太長就縮，不切字
+    for extra_line in (home, radiative, duration):   # 竹東體感、輻射冷卻、低溫持續各另起一行，字級跟結論行；太長就縮，不切字
         if not extra_line:
             continue
         probe = ImageDraw.Draw(Image.new("RGB", (1080, 10)))
@@ -581,7 +588,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
             rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
     # 結論行：全寬置中畫在雙圖下方、五區名稱上方；26pt 會碰到 52pt 的區名，用 25pt 以下、y=712+UP。
     for i, hl in enumerate(head_lines):
-        d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) == 2 and not (duration or home) else 0)), hl,
+        d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) == 2 and not (duration or home or radiative) else 0)), hl,
                font=font(head_size, "Bold"), fill="#1747A6", anchor="mm")
     w = 1080 / 5
     for i, r in enumerate(regs):
@@ -620,7 +627,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
         d.text((x, 1218 + UP + shift), temp, font=font(42), fill=INK2, anchor="mm")
     d.line([20, 1252 + UP + shift, 1060, 1252 + UP + shift], fill="#B9BEC2", width=2)
     # P1-4：頁腳 20pt → 24pt，超過一行就折成兩行（寬 1040px、最多 3 行）。
-    footer = f"長條為各時段降雨機率（%，非雨量）・各區為縣市平均・資料：中央氣象署・{note}"
+    footer = f"長條為各時段降雨機率（%，非雨量）・溫度為區內最低到最高・資料：中央氣象署・{note}"
     if home:
         footer += "。體感：Open-Meteo（DWD ICON）模式估算，CC BY 4.0"
     top = 1276 + UP + shift
@@ -701,7 +708,8 @@ def distribution_periods(data, day):
                 for r in el.get("天氣現象", []):
                     if (r.get("t") or "").startswith(day) and int(r["t"][11:13]) <= hour and r.get("Weather"):
                         wxs.append(r["Weather"])
-            rows.append({"name": name, "temp": mean(temps), "wx": wxs[-1] if wxs else ""})
+            lo, hi = span(temps, temps)
+            rows.append({"name": name, "temp": lo, "hi": hi, "wx": wxs[-1] if wxs else ""})
         out.append((label, rows))
     return out
 
@@ -715,7 +723,7 @@ def outlook_region_days(data, now):
         for i in range(7):
             day = (now + timedelta(days=i)).date().isoformat()
             sums = [county_summary(data[c], day) for c in counties_ if c in data]
-            lo = mean(g[0] for g in sums); hi = mean(g[1] for g in sums)
+            lo, hi = span([g[0] for g in sums], [g[1] for g in sums])
             pops = [p for g in sums for p in g[2] if p is not None]
             days.append({"date": day, "lo": lo, "hi": hi,
                          "pop": max(pops) if pops else None})
@@ -847,6 +855,12 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     lasting = insights.cold_duration((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"), now)
     if lasting:
         extra["duration"] = lasting
+    cooling = insights.radiative_cooling((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"),
+                                         (now.date() + timedelta(days=1)).isoformat(), now)
+    if cooling:
+        extra["radiative"] = cooling
+        print("早報：", cooling)
+    cold_wave = insights.cold_level(tp_lows.get(now.date().isoformat())) == "寒流"
     # P1-2：雨勢摘要（圖色估計，僅供參考）。雨量圖檔不存在／讀不到就沒有摘要，早報照做。
     # draw 是測試用的 mock 時可能不接受 rain_summary kwarg，所以只有估到值才傳。
     if rain_path and os.path.exists(rain_path):
@@ -858,6 +872,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         extra["sketch"] = scene.facts(regs, obs.get("data") or [],
                                       datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None,
                                       overview or "", now)
+        extra["sketch"]["quiet_pressure"] = cold_wave
     except Exception as e:
         print("天氣示意資料略過", type(e).__name__)
     try:    # 規則判讀（測站實測＋竹東預報）：任何一步失敗就不講，早報照做
@@ -867,7 +882,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         obs_time = datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None
         wpops = [p for r in regs if r["name"].startswith("北") for p in r["pops"] if p is not None]   # 東北季風迎風面＝北部（北、桃）
         said = synoptic.judge(obs.get("data") or [], ((fcw.get("hourly") or {}).get("data")) or {}, overview or "", now, obs_time,
-                              windward_pop=max(wpops) if wpops else None)
+                              windward_pop=max(wpops) if wpops else None, cold_wave=cold_wave)
         if said:
             extra["judgement"] = [x for x in said if not x.startswith("冷高壓偏強")][:JUDGE_MAX]   # Liu 2026-12-24 不要這句
     except Exception as e:
@@ -876,7 +891,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
         # 測試用 mock draw 可能不接受 headline/rain_summary kwarg；拿掉再畫，早報照做。
-        for k in ("headline", "rain_summary", "judgement", "sketch", "duration", "home"):
+        for k in ("headline", "rain_summary", "judgement", "sketch", "duration", "home", "radiative"):
             extra.pop(k, None)
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     # 05:40 之前手動傳過的，不能擋掉當天排程
@@ -926,7 +941,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 print("低溫特報表資料讀不到：", source, type(e).__name__)
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "warn_charts": warn_charts,
-                      "headline": extra.get("headline"), "home": extra.get("home"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
+                      "headline": extra.get("headline"), "home": extra.get("home"), "radiative": extra.get("radiative"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
                       "warning_sent_items": (state or {}).get("warning_sent_items") or [],
