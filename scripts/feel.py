@@ -68,6 +68,20 @@ def lowest(doc, day, start_hour, now):
     return math.floor(got[hour] + 0.5), period
 
 
+def highest(doc, day, now, hours=range(12, 18)):
+    """day 下午（12–17 時）最高體感（四捨五入）；缺任一小時或資料過舊回 None。"""
+    try:
+        if now - datetime.fromisoformat(doc["fetched"]) > MAX_AGE:
+            return None
+        got = {int(r["t"][11:13]): float(r["at"]) for r in doc["data"]
+               if r["t"].startswith(day) and r["at"] is not None}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if any(h not in got for h in hours):
+        return None
+    return math.floor(max(got[h] for h in hours) + 0.5)
+
+
 def phrase(low, taipei_low):
     """low 是 lowest() 的結果。「清晨體感約 3° 嚴寒（模式估算）」。加重詞要同時有冷空氣等級與夠低的體感值。"""
     value, period = low

@@ -15,6 +15,7 @@ import fetch
 import insights
 import morning
 import notify
+import verdict
 
 START, END = clock(19, 0), clock(21, 0)
 WAIT_UNTIL = clock(20, 0)     # 竹東預報整份缺的時候，這之前先不發、等下一輪
@@ -60,20 +61,21 @@ def home_lines(hourly, day, felt=None, card=None):
     # 清晨和午後都要有值，才能說是整天的高低溫
     if hours and min(hours) <= 6 and max(hours) >= 15:
         lo, hi = min(v for _, v in temps), max(v for _, v in temps)
-        card.update(temp=f"{lo:g}–{hi:g}°", diff=f"{hi - lo:g}°")
+        card.update(temp=f"{lo:g}–{hi:g}°", diff=f"{hi - lo:g}°", lo=lo, hi=hi)
         out = [f"氣溫 {card['temp']}，溫差 {card['diff']}" + (f"，{felt}" if felt else "")]
     else:
-        card.update(temp=None, diff=None)
+        card.update(temp=None, diff=None, lo=None, hi=None)
         out = ["氣溫：明天整天的逐時資料不齊，不寫高低溫"]
     card["felt"] = felt if card["temp"] else None
     pops = list(_rows(hourly, "3小時降雨機率", "ProbabilityOfPrecipitation", day))
     if not pops:
-        card["pops"] = []
+        card.update(pops=[], pop_values=[])
         return out + ["降雨機率：無資料"]
-    card["pops"] = []
+    card.update(pops=[], pop_values=[])
     for name, a, b in SLOTS:
         got = [v for h, v in pops if a <= h < b]
         card["pops"].append((name, f"{max(got):g}%" if got else "無資料"))
+        card["pop_values"].append(int(max(got)) if got else None)
     return out + ["降雨機率：" + "、".join(f"{n} {v}" for n, v in card["pops"])]
 
 
@@ -209,19 +211,63 @@ def compose(fc, now, key, get, felt_doc=None, card=None):
     used = felt and any(felt in ln for ln in lines)
     card["source"] = "資料：中央氣象署" + ("；體感：Open-Meteo 模式（CC BY 4.0）" if used else "")
     lines.append(card["source"])
+    judge_card(card, fc, hourly, days, day, felt_doc, now)
     return "\n".join(lines), bool(hourly or weekly)
+
+
+def day_values(hourly, day):
+    """明天 6–18 時的天氣現象清單、平均相對濕度（沒有就 None）。"""
+    wx = [r.get("Weather") for r in (hourly or {}).get("天氣現象", [])
+          if (r.get("t") or "").startswith(day) and 6 <= int(r["t"][11:13]) < 18 and r.get("Weather")]
+    rh = [v for h, v in _rows(hourly, "相對濕度", "RelativeHumidity", day) if 6 <= h < 18]
+    return wx, (sum(rh) / len(rh) if rh else None)
+
+
+def judge_card(card, fc, hourly, days, day, felt_doc, now):
+    """圖卡專用欄位（任務 20261228-01）：當天狀態、體感時段、之後兩天標籤。不影響文字版。"""
+    wx, rh = day_values(hourly, day)
+    card.update(wx=wx, rh=rh, taipei_low=morning.taipei_lows_from(fc).get(day))
+    if verdict.hot(card):                  # 熱天看下午最高體感；抓不到整段不顯示
+        top = feel.highest(felt_doc, day, now)
+        card["felt_high"] = top
+        card["card_felt"] = None if top is None else f"下午體感最高約 {top}°（模式估算）"
+        card["felt_red"] = top is not None and top >= verdict.FELT_HOT
+    else:
+        card["felt_high"] = None
+        card["card_felt"] = card.get("felt")
+        card["felt_red"] = "嚴寒" in (card.get("felt") or "")
+    by = {d.get("date"): d for d in days}
+    later = (datetime.fromisoformat(day).date() + timedelta(days=2)).isoformat()
+    card["outlook"] = verdict.outlook(by.get(day), by.get(later))
+    card["card_source"] = "資料：中央氣象署" + ("；體感：Open-Meteo 模式（CC BY 4.0）" if card["card_felt"] else "")
+    card["verdict"] = verdict.judge(card)
+    print(verdict.log_line(card))
+
+
+def record_today_high(datadir, state_path, now):
+    """今天竹東預報高溫先記在晚報狀態檔：晚上的逐時預報只剩發布後的時段，屆時算不出今天高溫。
+    只有預報還涵蓋到中午（含）以前時才更新。"""
+    fc = morning.load(os.path.join(datadir, "forecast.json")) or {}
+    sec = fc.get("hourly") or {}
+    if not sec.get("ok") or sec.get("stale"):
+        return
+    temps = list(_rows(sec.get("data"), "溫度", "Temperature", now.date().isoformat()))
+    if not temps or min(h for h, _ in temps) > 12 or max(h for h, _ in temps) < 15:
+        return
+    morning.dump(state_path, {**todays_state(state_path, now), "today_hi": max(v for _, v in temps)})
 
 
 def summary(card):
     """圖卡旁的一行文字摘要（也是圖打不開時看得到的重點）。"""
     out = f"晚報 {md(card['day'])} 竹東" + (f" {card['temp']}" if card.get("temp") else "氣溫資料不齊")
-    if card.get("felt"):
-        out += f"，{card['felt']}"
+    out += f"，{card['verdict']['head']}"
+    if card.get("card_felt"):
+        out += f"；{card['card_felt']}"
     alert = card["alert"]
     if alert["state"] == "active":
         out += f"；低溫特報{alert['color']}，{alert['home'].split('（')[0]}"
-    else:
-        out += "；低溫特報查無生效中" if alert["state"] == "none" else "；低溫特報未確認"
+    elif alert["state"] != "none":            # 查無生效中只留在圖卡頁尾
+        out += "；低溫特報查詢失敗"
     return out + "。" + card.get("note", "")
 
 
@@ -251,8 +297,11 @@ def due(state, now, mode):
 def prepare(datadir, state_path, env, now, get, card=None):
     """回傳要送的文字；這一輪不送回 None（preview 模式只印）。"""
     mode = env.get("EVENING_MODE") or "auto"
-    if not due(todays_state(state_path, now), now, mode):
+    state = todays_state(state_path, now)
+    if not due(state, now, mode):
         return None
+    if card is not None:
+        card["today_hi"] = state.get("today_hi")
     text, has_home = compose(morning.load(os.path.join(datadir, "forecast.json")), now,
                              env.get("CWA_API_KEY", "").strip(), get,
                              feel.load(datadir), card)
@@ -312,6 +361,10 @@ def build(datadir, state_path, carddir, pending_path, env, now, get=fetch.get, d
     """部署前：組文字、產圖放進網站、寫待送檔。回傳是否有東西待送。"""
     pending = False
     try:
+        try:
+            record_today_high(datadir, state_path, now)
+        except Exception as e:                  # 記不到只少升降判斷，不擋晚報
+            print("晚報：今天高溫記錄失敗", type(e).__name__)
         card = {}
         text = prepare(datadir, state_path, env, now, get, card)
         mode = env.get("EVENING_MODE") or "auto"
