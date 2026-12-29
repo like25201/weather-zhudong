@@ -38,6 +38,15 @@ class NineStates(unittest.TestCase):
             self.assertNotIn("傘", state(**kw)[0]["verdict"]["head"])
             self.assertNotIn("傘", state(**kw)[1])
 
+    def test_no_alert_hidden_after_main_795f4fc(self):
+        # Liu 12/29 19:3x：沒有特報不寫（文字版、摘要都不出現「查無」）；抓不到仍寫未確認
+        card, text, _ = state(**NINE[2][2])
+        self.assertNotIn("查無", text)
+        self.assertNotIn("特報", evening.summary(card))
+        card9, text9, _ = state(**NINE[9][2])
+        self.assertIn("未確認", evening.summary(card9))
+        self.assertIn("未確認", text9)
+
     def test_incomplete(self):
         card, _, log = state(**NINE[9][2])
         self.assertEqual(card["alert"]["state"], "unknown")
@@ -45,7 +54,7 @@ class NineStates(unittest.TestCase):
         self.assertNotIn("體感", card["card_source"])
         self.assertIn("9 資料不完整：特報、體感", log)
         summary = evening.summary(card)
-        self.assertIn("低溫特報查詢失敗", summary)
+        self.assertIn("低溫特報未確認", summary)
         self.assertNotIn("查無", summary)
 
     def test_summary_omits_no_alert(self):

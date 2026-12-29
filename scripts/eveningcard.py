@@ -134,9 +134,11 @@ def draw(d, stamp):
         text(W - M - P, yy, r["word"], 46, anchor="rm", width=240)
 
     y += rows * 90 + 18
-    if a["state"] != "active":                 # 有查過的痕跡留在頁尾；查詢失敗不寫查無
-        note = "低溫特報查無生效中（只涵蓋低溫特報）" if a["state"] == "none" else "低溫特報查詢失敗（這次抓不到資料）"
-        text(M + 8, y, note, 28, SUB, False, width=W - 2 * M - 16)
+    # Liu 12/29 19:3x：沒有特報、冷空氣未達分級就不寫；「抓不到資料」不等於沒事，頁尾留灰字
+    missing = ([] if a["state"] in ("active", "none") else ["低溫特報：這次抓不到資料，未確認"]) \
+        + ([] if d.get("level") != "不定級" else ["冷空氣：沒有台北預報資料，不定級"])
+    for line in missing:
+        text(M + 8, y, line, 28, SUB, False, width=W - 2 * M - 16)
         y += 40
     text(M + 8, y, d["card_source"], 28, SUB, False, width=W - 2 * M - 16)
     text(M + 8, y + 40, stamp, 28, SUB, False)

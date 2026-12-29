@@ -84,10 +84,10 @@ def cold_line(taipei, day, card=None):
     lo = (taipei or {}).get(day)
     if lo is None:
         card.update(taipei=None, level="不定級")
-        return "冷空氣：沒有台北預報資料，不定級"
+        return "冷空氣：沒有台北預報資料，不定級"   # 查不到≠沒事，照寫
     word = insights.cold_wording(lo)
     card.update(taipei=f"{lo:g}°", level=word.replace("預報達", "") if word else "未達分級")
-    return f"冷空氣：台北低溫 {lo:g}°，{word}" if word else f"冷空氣：台北低溫 {lo:g}°，未達分級"
+    return f"冷空氣：台北低溫 {lo:g}°，{word}" if word else None   # 未達分級不寫
 
 
 def trend_line(days, tomorrow, card=None):
@@ -134,7 +134,7 @@ def alert_line(key, now, get, card=None):
         return "低溫特報：抓不到，未確認"
     if act is None:
         card["alert"] = {"state": "none"}
-        return "低溫特報：查無生效中"
+        return None                                  # 沒有特報不寫；抓不到仍寫「未確認」
     color = lambda r: coldalert.NAME[r] + "燈號" if r else "燈號未標示"
     if not act["areas"]:
         home = "竹東是否在內未標示"
@@ -195,7 +195,9 @@ def compose(fc, now, key, get, felt_doc=None, card=None):
     felt = None if low is None else feel.phrase(low, morning.taipei_lows_from(fc).get(day))
     card.update(day=day, note=hnote, wnote=wnote)
     lines += home_lines(hourly, day, felt, card)
-    lines.append(cold_line(morning.taipei_lows_from(fc), day, card))
+    cold = cold_line(morning.taipei_lows_from(fc), day, card)
+    if cold:
+        lines.append(cold)
     lasting = insights.cold_duration(fc.get("hourly"), now)
     card["lasting"] = lasting
     if lasting:
@@ -205,7 +207,9 @@ def compose(fc, now, key, get, felt_doc=None, card=None):
     if cooling:
         lines.append(cooling)
     lines.append(trend_line(days, day, card) + wnote)
-    lines.append(alert_line(key, now, get, card))
+    alert = alert_line(key, now, get, card)
+    if alert:
+        lines.append(alert)
     lines.append("")
     lines += region_lines(key, day, get, card)
     used = felt and any(felt in ln for ln in lines)
@@ -266,8 +270,8 @@ def summary(card):
     alert = card["alert"]
     if alert["state"] == "active":
         out += f"；低溫特報{alert['color']}，{alert['home'].split('（')[0]}"
-    elif alert["state"] != "none":            # 查無生效中只留在圖卡頁尾
-        out += "；低溫特報查詢失敗"
+    elif alert["state"] != "none":            # 沒有特報不寫（Liu 12/29 19:3x）；抓不到仍寫「未確認」
+        out += "；低溫特報未確認"
     return out + "。" + card.get("note", "")
 
 

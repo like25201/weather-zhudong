@@ -76,7 +76,7 @@ class EveningCard(unittest.TestCase):
         self.build()
         text = morning.load(self.pending)["text"]
         card = fake_draw.card
-        for value in (card["temp"], card["diff"], card["level"], card["taipei"], card["trend"], card["alert"]["until"]):
+        for value in (card["temp"], card["diff"], card["trend"], card["alert"]["until"]):
             if value is None:          # 測試資料沒有台北預報
                 self.assertIsNone(card["taipei"])
                 continue
@@ -175,10 +175,18 @@ class EveningCard(unittest.TestCase):
         self.assertEqual([m["type"] for m in seen["messages"]], ["image", "text"])
         self.assertEqual(seen["key"], "k")
 
+    def test_quiet_day_hides_alert_and_cold(self):
+        card = {}
+        self.assertIsNone(evening.cold_line({"2026-12-25": 18}, "2026-12-25", card))
+        self.assertIsNone(evening.alert_line("k", NOW, lambda *a: records(), card))
+        out = evening.summary({**card, "day": "2026-12-25", "verdict": {"head": "陰天為主，雨機率不高"}})   # 28-01 摘要帶主標
+        self.assertNotIn("特報", out)
+        self.assertIn("不定級", evening.cold_line({}, "2026-12-25"))
+
     def test_lasting_wording(self):
-        self.assertEqual(eveningcard.lasting_lines("竹東已連續約 25 小時在 13° 以下，預計到 12/28 9 時、整段約 63 小時"),
-                         ["竹東 13° 以下已約 25 小時", "預計到 12/28 9 時，整段約 63 小時"])
-        self.assertIn("至少", "".join(eveningcard.lasting_lines("竹東自 12/25 16 時起連續至少約 30 小時在 13° 以下（預報只看到 12/26 22 時）")))
+        self.assertEqual(eveningcard.lasting_lines("竹東已連續約 25 小時在 13° 以下，預計到 12月28日 9 時、整段約 63 小時"),
+                         ["竹東 13° 以下已約 25 小時", "預計到 12月28日 9 時，整段約 63 小時"])
+        self.assertIn("至少", "".join(eveningcard.lasting_lines("竹東自 12月25日 16 時起連續至少約 30 小時在 13° 以下（預報只看到 12月26日 22 時）")))
 
     def test_workflow_order(self):
         with open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "update.yml"), encoding="utf-8") as f:
