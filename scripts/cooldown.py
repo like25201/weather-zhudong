@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """轉涼提示：明天最高溫比今天低很多時，產一張各區比較圖並傳 LINE。
-今天的各區高低溫取自早報存下的狀態（morning 狀態目錄的 state.json），明天的取自氣象署縣市預報。
+今天與明天的各區高低溫都取自早報同一次抓取的縣市預報（morning 狀態目錄的 state.json）。
 用法: cooldown.py need|build <輸出目錄> <狀態目錄> <早報狀態目錄>   或   cooldown.py push <狀態目錄>
 環境變數 MORNING_MODE 與早報共用：auto（排程，達標才做）/ preview（只產圖，不達標也做）/ send（立刻產圖並傳送）"""
 import json, os, shutil, sys, uuid
@@ -27,7 +27,8 @@ def analyze(today, tomorrow):
         pops = [p for p in r["pops"] if p is not None]
         drop = None if old.get("hi") is None or r["hi"] is None else old["hi"] - r["hi"]
         rows.append({"name": r["name"], "th": old.get("hi"), "tl": old.get("lo"), "mh": r["hi"], "ml": r["lo"],
-                     "wx": WX.get(morning.kind(r)), "pop": max(pops) if pops else None, "drop": drop})
+                     "wx": WX.get(morning.kind(r)), "pop": max(pops) if pops else None, "drop": drop,
+                     "missing": r.get("total", 0) - r.get("count", r.get("total", 0))})
     home = next((r for r in rows if r["name"] == HOME), {})
     drop, pop = home.get("drop"), home.get("pop")
     return {"rows": rows, "max_drop": drop, "triggered": drop is not None and drop >= DROP_MIN,
@@ -99,6 +100,8 @@ def render(path, res, note, now):
         mid = y + (rh - 14) / 2
         d.rounded_rectangle([40, y, 1040, y + rh - 14], 28, fill=CARD, outline=LINE, width=2)
         d.text((70, mid), r["name"], font=f(40, "Bold"), fill=INK, anchor="lm")
+        if r.get("missing"):
+            d.text((70, mid + 38), f"缺 {r['missing']} 縣市", font=f(20), fill=morning.RED, anchor="lm")
         d.text((340, mid), pair(r["th"], r["tl"]), font=number_font(38), fill=SUB, anchor="mm")
         d.text((530, mid), pair(r["mh"], r["ml"]), font=number_font(42), fill=INK, anchor="mm")
         dr = r["drop"]
@@ -118,7 +121,7 @@ def render(path, res, note, now):
     y += 8
     d.rounded_rectangle([40, y, 1040, y + 190], 32, fill=CARD, outline=LINE, width=2)
     d.rounded_rectangle([70, y + 30, 82, y + 160], 6, fill=TEAL)
-    d.text((106, y + 28), "穿著提醒", font=f(32, "Bold"), fill=BLUE)
+    d.text((106, y + 28), "竹苗明天", font=f(32, "Bold"), fill=BLUE)
     for i, line in enumerate(tips(res)):
         d.text((106, y + 80 + 44 * i), line, font=f(30), fill=INK)
     d.text((540, H - 56), note, font=f(22), fill=SUB, anchor="mm")
@@ -135,28 +138,29 @@ def need(state, now, mode):
     return not (state and state.get("date") == now.date().isoformat() and state.get("decided"))
 
 
-def build(outdir, statedir, morningdir, now, mode, key, get_records=None, draw=render):
+def build(outdir, statedir, morningdir, now, mode, draw=render):
     state_path = os.path.join(statedir, "state.json")
     state = morning.load(state_path)
     if not need(state, now, mode):
         return False
     today = now.date().isoformat()
-    tomorrow = (now.date() + timedelta(days=1)).isoformat()
     mstate = morning.load(os.path.join(morningdir, "state.json"))
     if not mstate or mstate.get("date") != today or not mstate.get("regs"):
         print("轉涼提示：沒有今天的早報預報可比較，略過")
         return False
-    records = (get_records or (lambda: fetch.get("F-D0047-089", key)))()
-    data = morning.counties(records)
-    summaries = {c: morning.county_summary(data[c], tomorrow) for _, cs in morning.REGIONS for c in cs if c in data}
-    new_regs = morning.regions(summaries)
+    new_regs = mstate.get("next_regs")
+    if not new_regs or not mstate.get("regs_made"):
+        print("轉涼提示：今天早報沒有存同一版的明天預報，略過")
+        return False
+    made = datetime.fromisoformat(mstate["regs_made"])
     # 區名對不上（例如早報在改區名前產的）會讓該區降溫靜默漏判：不改判斷邏輯，只留警告紀錄。
     old_names = {r["name"] for r in mstate["regs"]}
     missing = [r["name"] for r in new_regs if r["name"] not in old_names]
     if missing:
         print("轉涼提示警告：今天早報沒有這些區名，該區無法比較降溫：", "、".join(missing))
     res = analyze(mstate["regs"], new_regs)
-    if any(r["mh"] is None for r in res["rows"]):
+    home_row = next((r for r in res["rows"] if r["name"] == HOME), {})
+    if home_row.get("mh") is None:                      # 只有竹苗缺才不出；他區缺照出、表內標示
         print("轉涼提示：明天預報不完整，下一輪再試")
         return False
     os.makedirs(statedir, exist_ok=True)
@@ -172,7 +176,7 @@ def build(outdir, statedir, morningdir, now, mode, key, get_records=None, draw=r
     name = f"cool-{now:%Y%m%d}-{now:%H%M}.jpg"
     hist = os.path.join(statedir, "hist")
     os.makedirs(hist, exist_ok=True)
-    draw(os.path.join(hist, name), res, f"降雨機率為全天最高・溫度為區內最低到最高・資料：中央氣象署・產圖 {now:%m/%d %H:%M}", now)
+    draw(os.path.join(hist, name), res, f"溫度為 6 時後、區內最低到最高・中央氣象署 {made:%m/%d %H:%M} 同一版預報・產圖 {now:%m/%d %H:%M}", now)
     morning.dump(state_path, {"date": today, "decided": mode == "auto", "triggered": res["triggered"],
                               "name": name, "sent": False, **decision})
     return True
@@ -233,7 +237,7 @@ def main(argv, env=os.environ):
     elif cmd == "build":
         try:
             if mode != "skip":          # skip＝只把保留的圖放進網站，不產新圖
-                build(argv[1], argv[2], argv[3], now, mode, env.get("CWA_API_KEY", "").strip())
+                build(argv[1], argv[2], argv[3], now, mode)
         except Exception as e:
             msg = str(e) if isinstance(e, (RuntimeError, ValueError)) else type(e).__name__
             print("轉涼提示產生失敗", msg)

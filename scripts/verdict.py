@@ -165,8 +165,6 @@ def judge(card):
     if radiative:
         proof = radiative.partition("：")[2] or radiative
         basis.append(proof if "輻射冷卻" in head else f"清晨輻射冷卻（{proof}）")
-    if not basis and wx:
-        basis.append("天氣現象：" + "、".join(list(dict.fromkeys(wx))[:3]))
     return {"state": state, "head": head, "basis": "；".join(basis), "rain": rain_line(pops)}
 
 

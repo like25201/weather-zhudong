@@ -120,22 +120,20 @@ function renderNow() {
 function advice(at_, pops, winds, popFrom) {
   if (!at_.length) return null;
   const lo = Math.min(...at_), hi = Math.max(...at_);
-  const tips = [lo < 12 ? "厚外套、保暖" : lo < 17 ? "穿外套" : lo < 22 ? "薄長袖或薄外套" : lo < 27 ? "短袖即可" : "輕薄透氣衣物"];
-  if (hi - lo >= 7) tips.push("溫差大，分層穿");
-  if (hi >= 32) tips.push("防曬、多補水");
+  const tips = [`體感 ${lo}–${hi}°`];              // 只講事實（溫度、雨、風），不寫穿什麼、帶什麼（任務 20261230-01）
   const pop = pops.length ? Math.max(...pops) : null;
-  if (pop == null) tips.push("降雨機率無資料，出門前自行確認");
+  if (pop == null) tips.push("降雨機率無資料");
   if (!winds.length) tips.push("風速無資料");
   // 只講降雨事實（機率＋時段），不寫帶傘／帶雨具（任務 20261229-01，瓜瓜 12/29 09:11 裁決）
   if (pop >= 30) tips.push(popFrom ? `${popFrom}起降雨機率 ${pop}%` : `降雨機率 ${pop}%`);
-  if (winds.length && Math.max(...winds) >= 8) tips.push("風大，注意防風");
+  if (winds.length && Math.max(...winds) >= 8) tips.push(`風速最高 ${Math.max(...winds)} m/s`);
   return {lo, hi, pop, tips};
 }
 function renderWear() {
   const sec = state.fc?.hourly, d = sec?.ok ? sec.data : null;
   if (d && !(ageMin(sec.fetched) <= 360)) {
     $("wear").hidden = false;
-    $("wear").innerHTML = `<h2>出門準備</h2><p class="src">預報超過 6 小時沒更新（${stamp(sec.fetched)}），暫不給建議。</p>`;
+    $("wear").innerHTML = `<h2>出門準備</h2><p class="src">預報超過 6 小時沒更新（${stamp(sec.fetched)}），暫不顯示。</p>`;
     return;
   }
   const from = Date.now(), to = from + 12*3600e3;
@@ -150,7 +148,7 @@ function renderWear() {
   const a = advice(vals("體感溫度","ApparentTemperature"), pops, vals("風速","WindSpeed"), popFrom);
   $("wear").hidden = !a;
   if (a) $("wear").innerHTML = `<h2>出門準備</h2><div>${a.tips.map(esc).join("・")}</div>
-    <p class="src">未來 12 小時體感 ${a.lo}–${a.hi}°${a.pop == null ? "" : `，降雨機率最高 ${a.pop}%`}。建議門檻為本頁自訂。預報抓取 ${stamp(sec.fetched)}。</p>`;
+    <p class="src">未來 12 小時${a.pop == null ? "" : `，降雨機率最高 ${a.pop}%`}。預報抓取 ${stamp(sec.fetched)}。</p>`;
 }
 
 /* ---------- 逐時 ---------- */
@@ -204,7 +202,8 @@ function renderHourly() {
   $("hsrc").textContent = `${shortName()}鄉鎮預報${sec.id ? ` ${sec.id}` : ""}，抓取 ${stamp(sec.fetched)}。降雨機率為每 3 小時一段。`;
 }
 
-/* ---------- 一週 ---------- */
+/* ---------- 一週 ----------
+   12 小時低溫屬清晨那天：依結束時間歸日（結束在 00:00 用開始時間），與 insights.low_date 同口徑。 */
 function renderWeek() {
   const sec = state.fc?.weekly, d = sec?.ok ? sec.data : null;
   const periods = (d?.["天氣現象"] || []).filter(r => Date.parse(r.end) > Date.now());
@@ -215,7 +214,8 @@ function renderWeek() {
   $("week").innerHTML = [...days.values()].map(ps => {
     const p0 = parts(ps[0].t);
     const hi = ps.map(p => pick("最高溫度","MaxTemperature",p.t)).filter(v => v != null);
-    const lo = ps.map(p => pick("最低溫度","MinTemperature",p.t)).filter(v => v != null);
+    const lo = (d["最低溫度"] || []).filter(r => parts(r.end && parts(r.end).hm !== "00:00" ? r.end : r.t).day === p0.day)
+      .map(r => r.MinTemperature).filter(v => v != null && v !== "" && !isNaN(+v)).map(Number);
     const lines = ps.map(p => {
       const h = parts(p.t).h, tag = h >= 6 && h < 18 ? "白天" : "晚上";
       return `<div>${tag} ${esc(p.Weather ?? NA)}</div>`;
@@ -616,9 +616,9 @@ function qpfNextChange(weekly, after) {
   const afterDay = parts(new Date(after - 1).toISOString()).day, days = new Map();
   for (const [el, key, name] of [["最低溫度","MinTemperature","lo"], ["12小時降雨機率","ProbabilityOfPrecipitation","pop"]])
     for (const r of weekly?.[el] || []) {
-      const day = parts(r.t).day, v = r[key];
+      const at_ = name === "lo" && r.end && parts(r.end).hm !== "00:00" ? r.end : r.t, day = parts(at_).day, v = r[key];
       if (day <= afterDay || v == null || v === "" || isNaN(+v)) continue;
-      const d = days.get(day) || {day, md: parts(r.t).md, lo: null, pop: null};
+      const d = days.get(day) || {day, md: parts(at_).md, lo: null, pop: null};
       d[name] = d[name] == null ? +v : Math[name === "lo" ? "min" : "max"](d[name], +v);
       days.set(day, d);
     }

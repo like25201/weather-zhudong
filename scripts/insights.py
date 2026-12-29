@@ -32,7 +32,7 @@ def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
     lo = hi if lo is None else lo
     if lo <= 14 or hi <= 18:
         # 2026-12-23 分化：濕（雨或相對濕度 ≥80%）→ 濕冷；乾且低溫 ≤12°、日夜溫差 ≥5° → 夜晨寒冷
-        # （冷集中在夜間到清晨，白天回升）；其餘乾冷。五區資料不同就會寫出不同詞，不硬套同一個。
+        # （冷集中在夜間到清晨，白天回升）；其餘乾冷。六區資料不同就會寫出不同詞，不硬套同一個。
         if wet or damp:
             return "濕冷"
         return "夜晨寒冷" if (lo <= 12 and hi - lo >= 5) else "乾冷"
@@ -52,7 +52,7 @@ def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
 
 
 def region_phrase(r):
-    """早報五區用：r 需有 hi/lo/pops/wx，可選 rh（平均相對濕度）。"""
+    """早報六區用：r 需有 hi/lo/pops/wx，可選 rh（平均相對濕度）。"""
     pops = [p for p in r.get("pops", []) if p is not None]
     return comfort_phrase(r.get("hi"), r.get("lo"), max(pops) if pops else 0,
                           r.get("rh"), " ".join(r.get("wx", [])))
@@ -76,15 +76,21 @@ def cold_level(taipei_low):
     return None
 
 
+def low_date(r):
+    """12 小時低溫屬於哪一天：清晨那天。依時段「結束時間」歸日（18:00→翌日 06:00 算翌日）；
+    沒有結束時間、或剛好結束在 00:00，用開始日。竹東、台北、低溫特報表、網站一週預報同一口徑（任務 20261230-01）。"""
+    t, end = r.get("t") or "", r.get("end") or ""
+    date = end[:10] if len(end) >= 16 and end[11:16] != "00:00" else t[:10]
+    return date if len(date) == 10 else None
+
+
 def taipei_lows(weekly):
     """台北（中正區）一週預報（fetch.town_forecast 格式）→ {日期: 低溫}；沒有資料回 {}。
-    低溫依時段「結束時間」歸日：18:00→翌日 06:00 算翌日清晨（只影響冷空氣分級，其他顯示不變）。"""
+    低溫歸日見 low_date。"""
     lows = {}
     for r in (weekly or {}).get("最低溫度", []):
-        t, end = r.get("t") or "", r.get("end") or ""
-        date = end[:10] if len(end) >= 16 and end[11:16] != "00:00" else t[:10]
-        v = _num(r.get("MinTemperature"))
-        if len(date) == 10 and v is not None:
+        date, v = low_date(r), _num(r.get("MinTemperature"))
+        if date and v is not None:
             lows[date] = v if date not in lows else min(lows[date], v)
     return lows
 
@@ -152,7 +158,7 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN, day=None):
     """forecast.json 的 hourly 段 → 低溫持續時間一句話；不成立或資料不足回 None。
 
     看整段（起點到最後一個 ≤limit 的預報點）是否達 min_hours，已開始的段也顯示。
-    時數＝起訖時間差。到資料尾端或缺值仍未回溫、或起點早於手上資料，只能寫「至少」。
+    整段時數含頭尾兩個整點；「已約」是起點到現在經過的時數。到資料尾端或缺值仍未回溫、或起點早於手上資料，只能寫「至少」。
     取最早一段尚未結束且達門檻的；給 day（YYYY-MM-DD）時，優先取涵蓋那天的一段。
     """
     seg = cold_segment(sec, now, day, limit, min_hours)
@@ -192,7 +198,7 @@ def cold_segment(sec, now, day=None, limit=DUR_LIMIT, min_hours=DUR_MIN):
             continue
         if start is not None:
             warmed = joined and v is not None
-            total = round((last - start).total_seconds() / 3600)
+            total = round((last - start).total_seconds() / 3600) + 1      # 含頭尾兩個整點
             if total >= min_hours and last >= hour:
                 open_end = "" if warmed else f"（預報只看到 {md(last)}）"
                 least = "" if warmed else "至少"
@@ -333,8 +339,17 @@ def pop_peak(pops):
     return top, "／".join(POP_SLOTS[i] for i, p in got if p == top)
 
 
-def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today_iso=None, taipei=None):
-    """一句話結論。today/tomorrow: 五區 regs（morning.regions 格式）。
+def slot_peak(slots):
+    """[(時段名, 降雨機率或 None)] → (最大值, 時段標籤)；全缺回 None。"""
+    got = [(n, p) for n, p in slots or [] if p is not None]
+    if not got:
+        return None
+    top = max(p for _, p in got)
+    return round(top), "／".join(n for n, p in got if p == top)
+
+
+def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today_iso=None, taipei=None, slots=None):
+    """一句話結論。today/tomorrow: 六區 regs（morning.regions 格式）。
 
     規則：概況文字含鋒面/東北季風就點名；竹苗與北桃降雨機率、溫度
     與明日變化組句。資料不足回 None（不硬湊、不擋部署）。
@@ -351,15 +366,17 @@ def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today
         parts.append("鋒面影響")
     elif "東北季風" in ov or "東北風" in ov:
         parts.append("東北季風影響")
-    peak = pop_peak(home.get("pops"))
+    named = slot_peak(slots)                  # 有分時段資料就講明哪個時段，避免和早報圖看似矛盾
+    peak = named or pop_peak(home.get("pops"))
     pop, slot = peak if peak else (0, "")
     phrase = region_phrase(home)
     if pop >= 60:
-        parts.append(f"{slot}{scope}降雨機率最高 {pop}%")
+        parts.append(f"{scope}降雨機率{slot}最高 {pop}%" if named else f"{slot}{scope}降雨機率最高 {pop}%")
     elif pop >= 40:
         parts.append(f"{scope}{slot}有短暫雨機會（{pop}%），{phrase}")
     else:
-        parts.append(f"{scope}{phrase}，{home['lo']}-{home['hi']}°")
+        temp = f"高溫 {home['hi']}°" if home.get("lo") is None else f"{home['lo']}-{home['hi']}°"
+        parts.append(f"{scope}{phrase}，{temp}")
     # 降幅只看竹東鄉鎮日資料（與提前預警同一函式、同一口徑）；沒有就不寫，不拿縣市區域值湊
     drop = tomorrow_drop(days, today_iso)
     nxt = _day_after(today_iso)
@@ -382,7 +399,7 @@ def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today
 
 
 def morning_headline(days, today_iso, taipei=None):
-    """早報圖的結論行：只講明天轉涼與冷空氣分級，不重複五區格已有的今日天氣與溫度
+    """早報圖的結論行：只講明天轉涼與冷空氣分級，不重複六區格已有的今日天氣與溫度
     （瓜瓜 2026-12-24 去重裁決）。兩者都沒有就回 None，不湊句子。網站仍用 headline()。"""
     nxt = _day_after(today_iso)
     tom_cold = cold_clause(taipei, nxt) if nxt else None
@@ -409,7 +426,10 @@ def daily_series(weekly):
             t = r.get("t") or ""
             if len(t) >= 10:
                 yield t[:10], r.get(key)
-    for date, v in rows("最低溫度", "MinTemperature"):
+    for r in (weekly or {}).get("最低溫度", []):        # 低溫歸清晨那天（low_date），其他要素用開始日
+        date, v = low_date(r), r.get("MinTemperature")
+        if not date:
+            continue
         d = days.setdefault(date, {"date": date, "lo": None, "hi": None, "pop": None, "rh": None, "wx": []})
         v = _num(v)
         if v is not None:
@@ -650,7 +670,7 @@ def _fit_font(d, text, size, max_w, weight="Bold"):
 def render_distribution(path, periods, stamp):
     """溫度/天氣分布圖（A2 直式大字版）：四時段 × 六區，格子加高，
     氣溫底下的天氣字放大粗體（40pt，約溫度 58pt 的 70%）。
-    periods: [(時段名, [ {name, temp, wx}, ...五區 ]), ...]
+    periods: [(時段名, [ {name, temp, wx}, ...六區 ]), ...]
     失敗（缺 Pillow/字型/資料）回 False，不丟例外、不擋部署。
     """
     try:
@@ -696,7 +716,7 @@ def render_distribution(path, periods, stamp):
 
 
 def _outlook_region_lines(region_days, date):
-    """某日五區大字列（每行兩區）；全無資料回單行明標，不編造。"""
+    """某日六區大字列（每行兩區）；全無資料回單行明標，不編造。"""
     parts = []
     for name, days in region_days:
         day = next((x for x in days if x["date"] == date), None)
@@ -713,9 +733,9 @@ def _outlook_region_lines(region_days, date):
 
 def render_outlook(path, region_days, stamp, reasons=None):
     """週展望圖（A2 直式大字版）：一天一列大卡，左日期、竹東溫度降雨大字
-    （降雨 52pt，約溫度 62pt 的 84%）、五區在下方大字列（36pt 粗體）。
+    （降雨 52pt，約溫度 62pt 的 84%）、六區在下方大字列（36pt 粗體）。
     region_days: [(列名, [ {date, lo, hi, pop}, ... ]), ...]，第一列為主角
-    （竹東鄉鎮一週，缺時為竹、苗），其餘為五區。涵蓋外明標無資料。
+    （竹東鄉鎮一週，缺時為竹、苗），其餘為六區。涵蓋外明標無資料。
     失敗回 False，不擋部署。
     """
     try:

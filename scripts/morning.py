@@ -16,12 +16,7 @@ import warning_charts
 START, FALLBACK, END = clock(5, 40), clock(6, 10), clock(8, 0)   # 開始、不再等雨量圖、放棄
 BASELINE_END = clock(12, 0)   # 中午前產的才能當「今天高低溫」基準；之後預報只剩下午以後的時段
 
-REGIONS = [("北、桃", ["臺北市", "新北市", "桃園市"]),
-           ("竹、苗", ["新竹市", "新竹縣", "苗栗縣"]),          # 竹東在這一格
-           ("中～嘉", ["臺中市", "彰化縣", "南投縣", "雲林縣", "嘉義市", "嘉義縣"]),
-           ("南高屏", ["臺南市", "高雄市", "屏東縣"]),        # 2026-12-29 任務卡 20261229-01：屏東高溫不再拉歪中部
-           ("基、宜", ["基隆市", "宜蘭縣"]),
-           ("花、東", ["花蓮縣", "臺東縣"])]
+REGIONS = warning_charts.REGIONS      # 六區定義單一來源
 PERIODS = [(6, 12), (12, 18), (18, 24)]
 BG, CARD, INK, SUB, LINE, BLUE, TEAL = "#F2F5FB", "#FFFFFF", "#142038", "#55627D", "#D9E1EF", "#1747A6", "#0891B2"
 
@@ -39,9 +34,9 @@ def county_summary(el, day):
         got = [int(v) for h, v in rows("3小時降雨機率", "ProbabilityOfPrecipitation") if a <= h < b]
         pops.append(max(got) if got else None)
     wx = [v for h, v in rows("天氣現象", "Weather") if h >= 6]
-    rhs = [float(v) for h, v in rows("相對濕度", "RelativeHumidity") if h >= 6]
+    rhs = [float(v) for h, v in rows("相對濕度", "RelativeHumidity") if 6 <= h < 18]   # 白天（6–18 時）平均
     return (min(temps) if temps else None, max(temps) if temps else None, pops, wx,
-            max(rhs) if rhs else None)
+            mean(rhs))
 
 
 def period_label(start, end):
@@ -109,7 +104,7 @@ def span_log(summaries):
 
 def regions(summaries):
     """summaries: {縣市: county_summary}。溫度＝區內最低到最高（不平均，低溫不被吃掉）；
-    降雨機率＝區內各縣市最高（任務 20261229-01，圖上標「區內最高」）；濕度＝各縣市平均；缺資料回 None，不補值。"""
+    降雨機率＝區內各縣市最高（任務 20261229-01，圖上標「區內最高」）；濕度＝各縣市白天（6–18 時）平均再取平均；缺資料回 None，不補值。"""
     out = []
     for name, counties in REGIONS:
         got = [summaries[c] for c in counties if c in summaries]
@@ -120,7 +115,7 @@ def regions(summaries):
         rh = mean(g[4] for g in got if len(g) > 4)
         out.append({"name": name, "lo": lo, "hi": hi,
                     "pops": pops, "wx": [w for g in got for w in g[3]], "rh": rh,
-                    "count": len(got), "total": len(counties)})
+                    "count": sum(g[1] is not None for g in got), "total": len(counties)})
     return out
 
 
@@ -282,11 +277,11 @@ SCALE = ["#9BFFFF", "#00CFFF", "#0198FF", "#0165FF", "#309901", "#32FF00", "#F8F
 WORDS = [("微", 0), ("少", 3), ("中", 7), ("多", 10), ("強", 14)]
 
 
-ICON_H = 124                             # 五區圖示高度上限（太陽圖示 120）
+ICON_H = 124                             # 六區圖示高度上限（太陽圖示 120）
 
 
 def icon(img, x, y, k):
-    """原創線條圖示。不論哪一種，外框都以 (x, y) 置中、高度不超過 ICON_H，五區才會齊高。"""
+    """原創線條圖示。不論哪一種，外框都以 (x, y) 置中、高度不超過 ICON_H，六區才會齊高。"""
     from PIL import Image, ImageDraw
     if k is None:
         return
@@ -658,7 +653,7 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
         while head_size > 20 and probe.textlength(extra_line, font=font(head_size, "Bold")) > 1000:
             head_size -= 1
         head_lines = head_lines + wrap(probe, extra_line, font(head_size, "Bold"), 1000, 2)
-    shift = 30 * max(0, len(head_lines) - 1)   # 折兩行就把下方五區整體下移，不壓區名
+    shift = 30 * max(0, len(head_lines) - 1)   # 折兩行就把下方六區整體下移，不壓區名
     img = Image.new("RGB", (1080, 1360 + UP + shift), PANEL)
     d = ImageDraw.Draw(img)
     d.rectangle([0, 0, 1080, 84], fill=HEAD)
@@ -694,19 +689,19 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
             # P1-2：五級圖例（微／少／中／多／強＋mm 範圍），畫在原圖右側已蓋白的空白處；
             # 不改原圖填色。舊的 16 色細色階 legend() 保留作函式備用，不再畫上圖。
             rain_levels_legend(d, SW + 14, top + 8)   # 左上角：台灣西側是空白，不壓到東岸與南端
-    # 結論行：全寬置中畫在雙圖下方、五區名稱上方；26pt 會碰到 52pt 的區名，用 25pt 以下、y=712+UP。
+    # 結論行：全寬置中畫在雙圖下方、六區名稱上方；26pt 會碰到 52pt 的區名，用 25pt 以下、y=712+UP。
     for i, hl in enumerate(head_lines):
         d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) == 2 and not (duration or home or radiative) else 0)), hl,
                font=font(head_size, "Bold"), fill="#1747A6", anchor="mm")
     w = 1080 / len(regs)
-    d.text((1064, 946 + UP + shift), "降雨機率＝區內最高", font=font(20), fill=GRAY, anchor="rm")
+    d.text((1064, 946 + UP + shift), "溫度＝今天 6 時後・降雨機率＝區內最高", font=font(20), fill=GRAY, anchor="rm")
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
         d.text((x, 762 + UP + shift), r["name"], font=font(52), fill=INK2, anchor="mm")
         icon(img, x, 866 + UP + shift, kind(r))
         base = 1080 + UP + shift
         # P1-4：0–100% 刻度底線——50% 與 100% 高度畫淺色橫線；
-        # 百分比數字只標在第一區左側（共用刻度），避免五區都標而互相重疊。
+        # 百分比數字只標在第一區左側（共用刻度），避免六區都標而互相重疊。
         for frac in (0.5, 1.0):
             yy = base - int(100 * frac * 0.85)
             d.line([x - GROUP_HALF, yy, x + GROUP_HALF, yy], fill="#D9E1EF", width=2)
@@ -734,9 +729,12 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
         d.text((x, 1164 + UP + shift), phrase(r), font=font(40), fill=INK2, anchor="mm")
         temp = "–" if r["lo"] is None else f"{r['lo']}-{r['hi']}°"
         d.text((x, 1218 + UP + shift), temp, font=font(42), fill=INK2, anchor="mm")
+        missing = r.get("total", 0) - r.get("count", r.get("total", 0))
+        if missing:
+            d.text((x, 797 + UP + shift), f"缺 {missing} 縣市", font=font(18), fill=RED, anchor="mm")
     d.line([20, 1252 + UP + shift, 1060, 1252 + UP + shift], fill="#B9BEC2", width=2)
     # P1-4：頁腳 20pt → 24pt，超過一行就折成兩行（寬 1040px、最多 3 行）。
-    footer = f"長條為各時段降雨機率（%，非雨量），取區內縣市最高・溫度為區內最低到最高・資料：中央氣象署・{note}"
+    footer = f"長條為各時段降雨機率（%，非雨量），取區內縣市最高・溫度為今天 6 時後、區內最低到最高・資料：中央氣象署・{note}"
     if home and "體感" in home:
         footer += "。體感：Open-Meteo（DWD ICON）模式估算，CC BY 4.0"
     top = 1276 + UP + shift
@@ -759,13 +757,16 @@ def dump(path, data):
         json.dump(data, f, ensure_ascii=False)
 
 
-def baseline(state, now, regs):
-    """轉涼提示比較用的今天各區高低溫。中午後重建早報不覆蓋早上的值；早上沒產過就留空（轉涼提示略過），不拿殘缺時段充數。"""
+def baseline(state, now, regs, next_regs=None):
+    """轉涼提示比較用的今天各區高低溫。明天的值取自同一次抓取（任務 20261230-01）。中午後重建早報不覆蓋早上的值；早上沒產過就留空（轉涼提示略過），不拿殘缺時段充數。"""
     today = now.date().isoformat()
     if now.time() < BASELINE_END:
-        return {"regs": [{"name": r["name"], "lo": r["lo"], "hi": r["hi"]} for r in regs], "regs_date": today}
+        out = {"regs": [{"name": r["name"], "lo": r["lo"], "hi": r["hi"]} for r in regs], "regs_date": today}
+        if next_regs:
+            out.update(next_regs=next_regs, regs_made=now.isoformat(timespec="seconds"))
+        return out
     if state and state.get("regs_date") == today:
-        return {"regs": state["regs"], "regs_date": today}
+        return {k: state[k] for k in ("regs", "regs_date", "next_regs", "regs_made") if k in state}
     return {"regs": [], "regs_date": None}
 
 
@@ -815,7 +816,7 @@ def need(state, now, mode, statedir):
 
 
 def distribution_periods(data, day):
-    """四時段（清晨/中午/傍晚/深夜）五區溫度與天氣，供 insights.render_distribution。"""
+    """四時段（清晨/中午/傍晚/深夜）六區溫度與天氣，供 insights.render_distribution。"""
     out = []
     for label, hour in (("清晨", 6), ("中午", 12), ("傍晚", 18), ("深夜", 21)):
         rows = []
@@ -836,7 +837,7 @@ def distribution_periods(data, day):
 
 
 def outlook_region_days(data, now):
-    """五區未來七日展望。縣市預報只涵蓋約四日，涵蓋外的日子
+    """六區未來七日展望。縣市預報只涵蓋約四日，涵蓋外的日子
     lo/hi/pop 全 None 明標無資料，不跳過、不編造（修正包3）。"""
     out = []
     for name, counties_ in REGIONS:
@@ -951,8 +952,11 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     summaries = {c: county_summary(data[c], now.date().isoformat()) for _, cs in REGIONS for c in cs if c in data}
     regs = regions(summaries)
     for line in span_log(summaries):
-        print("早報五區區間", line)
-    if any(r["hi"] is None for r in regs):
+        print("早報六區區間", line)
+    lacking = [r["name"] for r in regs if r["hi"] is None]
+    if lacking and len(lacking) < len(regs):
+        print("早報：部分區缺資料，照出其餘各區：", "、".join(lacking))
+    if len(lacking) == len(regs):
         # 只印名稱（公開資訊），方便查格式
         first = next(iter(data.values()), {})
         raise ValueError(f"縣市預報不完整：地點 {list(data)[:3]}，要素 {list(first)}")
@@ -1036,7 +1040,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                                             distribution_periods(data, now.date().isoformat()), stamp)
     region_days = outlook_region_days(data, now)
     # 竹東鄉鎮一週預報涵蓋七日（forecast.json insights.days），放展望圖第一列，
-    # 五區縣市資料涵蓋外的日子明標無資料——12/19-20 這類事件才看得到。
+    # 六區縣市資料涵蓋外的日子明標無資料——12/19-20 這類事件才看得到。
     if fc_days:
         region_days = [("竹東", fc_days[:7])] + region_days
     home_days = dict(region_days).get("竹東") or dict(region_days).get("竹、苗", [])
@@ -1083,7 +1087,9 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                       "warning_sent": (state or {}).get("warning_sent"),
                       "warn_image_pending": (state or {}).get("warn_image_pending") if same_day else None,
                       "sent": same_day and state.get("sent", False),
-                      **baseline(state, now, regs)})
+                      **baseline(state, now, regs, regions(
+                          {c: county_summary(data[c], (now.date() + timedelta(days=1)).isoformat())
+                           for _, cs in REGIONS for c in cs if c in data}))})
     print("早報已產生", [(r["name"], r["lo"], r["hi"], r["pops"], r["count"], r["total"]) for r in regs])
     return True
 

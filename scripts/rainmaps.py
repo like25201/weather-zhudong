@@ -82,7 +82,7 @@ def render(path, rain, county, today, stamp, temp_source):
         return False
     # 每個藥丸只用自己那一天；第四欄分兩顆，不合併兩天
     cells = {name: [[wc.region_cell(county, ns, [k]) for k in ks] for ks in keys] for name, ns in wc.REGIONS}
-    notes = [wc.region_cell(county, dict(wc.REGIONS)["竹苗"], ks) for ks in keys]
+    notes = [wc.region_cell(county, dict(wc.REGIONS)[wc.HOME_REGION], ks) for ks in keys]
     if any(x is None for c in cells.values() for col in c for x in col) or any(x is None for x in notes):
         return False
     img = Image.new("RGB", (1080, 1600), wc.BG)
@@ -115,12 +115,10 @@ def render(path, rain, county, today, stamp, temp_source):
         t(1048, 716, "第四欄地圖取兩天中較大的日雨量", 22, wc.SUB, "rm", "Regular")
     y = 740
     for name, _ in wc.REGIONS:
-        mine = name == "竹苗"
+        mine = name == wc.HOME_REGION
         d.rounded_rectangle([16, y, 1064, y + 88], 18, fill=wc.SEL if mine else wc.CARD,
                             outline=wc.BLUE if mine else wc.LINE, width=2)
-        parts = name.split("|")
-        for j, p in enumerate(parts):
-            t(94, y + 44 + (j * 36 - 18 if len(parts) == 2 else 0), p, 28 if len(parts) == 2 else 34)
+        t(94, y + 44, name, 34)
         for x, col, got in zip(xs, cols, cells[name]):
             if len(got) == 1:
                 lo, hi, word = got[0]
@@ -133,7 +131,7 @@ def render(path, rain, county, today, stamp, temp_source):
                     t(x + 106, top + 18, f"{wc.WEEK[day.weekday()]} {lo}–{hi}°", 28)
         y += 96
     lines = ["雨區：Weather data by Open-Meteo.com（DWD ICON 模式，CC BY 4.0），本站依格點內插上色",
-             f"溫度：中央氣象署一週預報（{temp_source}），藥丸底色為天氣（黃晴、灰多雲陰、藍有雨）",
+             f"溫度：中央氣象署一週預報（{temp_source}），各區最低到最高，底色黃晴、灰陰、藍雨",
              f"縣市界：內政部（taiwan-atlas）・{stamp}"]
     for i, s in enumerate(lines):
         t(24, y + 22 + i * 34, s, 22, wc.SUB, "lm", "Regular")

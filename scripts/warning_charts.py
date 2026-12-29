@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""預警圖：低溫特報表（七地區 × 四欄），達提前預警門檻才產圖推播。
+"""預警圖：低溫特報表（六區 × 四欄），達提前預警門檻才產圖推播。
 
 版式見 repo 根目錄 STANDARD.md，改版式先改標準再改程式。
-資料口徑：氣象署縣市一週預報，各地區為所屬縣市高低溫平均；竹東取鄉鎮預報。
+資料口徑：氣象署縣市一週預報，各地區為所屬縣市的最低溫到最高溫；竹東取鄉鎮預報。
 任一格缺資料就整張不出圖（預警文字照推），不編造。
 """
 from datetime import date, timedelta
 
+import insights
+
 BG, CARD, INK, SUB, LINE = "#F2F5FB", "#FFFFFF", "#142038", "#55627D", "#D9E1EF"
 BLUE, RED, SEL = "#1747A6", "#C62828", "#E3ECFB"
 WEEK = "一二三四五六日"
-REGIONS = [("北北桃", ["臺北市", "新北市", "桃園市"]),
-           ("竹苗", ["新竹市", "新竹縣", "苗栗縣"]),
-           ("中彰投|雲嘉澎", ["臺中市", "彰化縣", "南投縣", "雲林縣", "嘉義市", "嘉義縣", "澎湖縣"]),
-           ("南高屏", ["臺南市", "高雄市", "屏東縣"]),
-           ("基宜", ["基隆市", "宜蘭縣"]),
-           ("花東", ["花蓮縣", "臺東縣"]),
-           ("金馬", ["金門縣", "連江縣"])]
+# 全站唯一的分區（morning.REGIONS 就是這份）；澎湖、金馬不列（瓜瓜 2026-12-30 任務 20261230-01）
+REGIONS = [("北、桃", ["臺北市", "新北市", "桃園市"]),
+           ("竹、苗", ["新竹市", "新竹縣", "苗栗縣"]),          # 竹東在這一格
+           ("中～嘉", ["臺中市", "彰化縣", "南投縣", "雲林縣", "嘉義市", "嘉義縣"]),
+           ("南高屏", ["臺南市", "高雄市", "屏東縣"]),        # 2026-12-29 任務卡 20261229-01：屏東高溫不再拉歪中部
+           ("基、宜", ["基隆市", "宜蘭縣"]),
+           ("花、東", ["花蓮縣", "臺東縣"])]
+HOME_REGION = "竹、苗"
 FILL = {"有雨": "#A9D8F0", "短暫雨": "#D5ECF8", "晴": "#FFE9A8", "多雲": "#E6EAF2", "陰": "#D9DEE8"}
 
 
@@ -35,7 +38,9 @@ def county_day(el, day):
     """某縣市某日 → (低, 高, 下雨時段數 0–2, 天空 晴/多雲/陰)；缺任一項回 None。"""
     def vals(name, key):
         return [r[key] for r in el.get(name, []) if (r.get("t") or "").startswith(day) and r.get(key) not in (None, "")]
-    lo, hi = vals("最低溫度", "MinTemperature"), vals("最高溫度", "MaxTemperature")
+    lo = [r["MinTemperature"] for r in el.get("最低溫度", [])            # 低溫歸清晨那天
+          if insights.low_date(r) == day and r.get("MinTemperature") not in (None, "")]
+    hi = vals("最高溫度", "MaxTemperature")
     wx = vals("天氣現象", "Weather")
     if not (lo and hi and wx):
         return None
@@ -51,8 +56,8 @@ def region_cell(data, names, days):
         if any(g is None for g in got):
             return None
         per.append(got)
-    lo = int(sum(min(g[0] for g in c) for c in per) / len(per) + 0.5)
-    hi = int(sum(max(g[1] for g in c) for c in per) / len(per) + 0.5)
+    lo = int(min(g[0] for c in per for g in c) + 0.5)          # 區內最低到最高，和早晚報同口徑
+    hi = int(max(g[1] for c in per for g in c) + 0.5)
     rain = sum(max(g[2] for g in c) for c in per) / len(per)
     skies = [g[3] for c in per for g in c]
     word = "有雨" if rain >= 1.5 else "短暫雨" if rain >= 0.5 else max(("晴", "多雲", "陰"), key=skies.count)
@@ -121,32 +126,28 @@ def render_cold(path, data, home_days, today, stamp):
         t(540, 78, title[0], 96, BLUE)
         t(540, 178, title[1], 54, RED)
         xs = [254 + i * 199 for i in range(4)]
-        home = dict(rows)["竹苗"]
+        home = dict(rows)[HOME_REGION]
         prev_hi = None
         for x, col, cell in zip(xs, cols, home):
             label = f"{WEEK[col[0].weekday()]} {col[0].day}" if len(col) == 1 else \
                 f"{WEEK[col[0].weekday()]}{WEEK[col[1].weekday()]} {col[0].day}–{col[1].day}"
             d.rounded_rectangle([x, 246, x + 188, 312], 30, fill=BLUE)
             t(x + 94, 278, label, 36 if len(col) == 1 else 30, "#FFFFFF")
-            t(x + 94, 340, column_note(prev_hi, cell), 28, SUB)
+            note = column_note(prev_hi, cell)
+            t(x + 94, 340, note if len(col) == 1 else f"兩天合併・{note}", 28 if len(col) == 1 else 22, SUB)
             prev_hi = cell[1]
         y = 374
         for name, cells in rows:
-            mine = name == "竹苗"
+            mine = name == HOME_REGION
             d.rounded_rectangle([24, y, 1056, y + 124], 22, fill=SEL if mine else CARD,
                                 outline=BLUE if mine else LINE, width=3 if mine else 2)
-            parts = name.split("|")
-            if len(parts) == 2:
-                t(138, y + 40, parts[0], 36)
-                t(138, y + 86, parts[1], 36)
-            else:
-                t(138, y + 62, name, 42)
+            t(138, y + 62, name, 42)
             for x, (lo, hi, word) in zip(xs, cells):
                 d.rounded_rectangle([x, y + 10, x + 188, y + 114], 18, fill=FILL[word])
                 t(x + 94, y + 46, f"{lo}–{hi}°", 48)
                 t(x + 94, y + 90, word, 28, SUB)
             y += 136
-        t(32, y + 22, "高低溫為各地區所屬縣市平均；竹東為鄉鎮預報", 26, SUB, "lm", "Regular")
+        t(32, y + 22, "各區為區內縣市最低到最高（併欄取兩天）；低溫屬清晨那天；竹東為鄉鎮預報", 24, SUB, "lm", "Regular")
         t(32, y + 62, f"資料：中央氣象署一週預報・{stamp}", 26, SUB, "lm", "Regular")
         img.crop((0, 0, 1080, y + 96)).save(path, "JPEG", quality=90)
         return True

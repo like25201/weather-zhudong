@@ -21,11 +21,13 @@ class RegionNames(unittest.TestCase):
         for d in (md, sd, out):
             os.makedirs(d)
         now = datetime(2026, 12, 13, 17, 40, tzinfo=fetch.TPE)
-        morning.dump(os.path.join(md, "state.json"), {"date": "2026-12-13", "regs": [{"name": "北～苗", "lo": 18, "hi": 26}]})
+        morning.dump(os.path.join(md, "state.json"), {"date": "2026-12-13", "regs": [{"name": "北～苗", "lo": 18, "hi": 26}],
+                                                   "next_regs": [{"name": "竹、苗", "lo": 17, "hi": 22, "pops": [None] * 3, "wx": []}],
+                                                   "regs_made": "2026-12-13T05:40:00+08:00"})
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             try:
-                cooldown.build(out, sd, md, now, "preview", "k", get_records=lambda: {}, draw=lambda *a, **k: None)
+                cooldown.build(out, sd, md, now, "preview", draw=lambda *a, **k: None)
             except Exception as e:   # 後續流程缺資料可能出錯；本測試只看警告有沒有先印出
                 print("後續例外", type(e).__name__)
         self.assertIn("轉涼提示警告", buf.getvalue())

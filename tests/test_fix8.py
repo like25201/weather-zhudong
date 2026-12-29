@@ -44,7 +44,7 @@ class TestColdChart(unittest.TestCase):
             p = os.path.join(td, "c.jpg")
             self.assertTrue(wc.render_cold(p, data, HOME, TODAY, "測試"))
             self.assertGreater(os.path.getsize(p), 10000)
-            del data["金門縣"]
+            del data["花蓮縣"]
             self.assertFalse(wc.render_cold(p, data, HOME, TODAY, "測試"))
 
 

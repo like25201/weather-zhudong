@@ -174,12 +174,12 @@ class CooldownDecisionLog(unittest.TestCase):
                          {"date": "2026-12-10",
                           "regs": [{"name": n, "lo": 18, "hi": 26} for n, _ in morning.REGIONS]})
             sys.path.insert(0, os.path.dirname(__file__))
-            from test_cooldown import records
+            from test_cooldown import next_day
             # 明天最高 25（只降 1°）→ 不觸發，但決策要留檔
-            self.assertFalse(cooldown.build(
-                out, st, mo, at(18, d=10), "auto", "k",
-                get_records=lambda: records("2026-12-11", 25, 10),
-                draw=lambda p, *a: open(p, "wb").write(b"x")))
+            path = os.path.join(mo, "state.json")
+            morning.dump(path, {**morning.load(path), **next_day("2026-12-11", 25, 10)})
+            self.assertFalse(cooldown.build(out, st, mo, at(18, d=10), "auto",
+                                            draw=lambda p, *a: open(p, "wb").write(b"x")))
             cooldown.publish(out, st)
             cool = json.load(open(os.path.join(out, "cool.json"), encoding="utf-8"))
             self.assertEqual((cool["date"], cool["triggered"], cool["max_drop"], cool["drop_min"]),

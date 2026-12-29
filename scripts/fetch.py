@@ -514,7 +514,12 @@ def town_insights(weekly, hourly=None, taipei_weekly=None):
             fallback[r["t"][:10]] = max(v, fallback.get(r["t"][:10], 0))
     tp = insights.taipei_lows(taipei_weekly) if taipei_weekly else {}
     warn = insights.early_warning(days, county_pops=fallback, taipei=tp)
-    return {"headline": insights.headline(regs, tomorrow, scope="竹東", days=days, today_iso=days[0]["date"] if days else None, taipei=tp),
+    slots = []
+    for name, a, b in (("清晨", 0, 6), ("上午", 6, 12), ("下午", 12, 18), ("晚上", 18, 24)):
+        got = [insights._num(r.get("ProbabilityOfPrecipitation")) for r in (hourly or {}).get("3小時降雨機率", [])
+               if (r.get("t") or "").startswith(today["date"]) and a <= int(r["t"][11:13]) < b]
+        slots.append((name, max((v for v in got if v is not None), default=None)))
+    return {"headline": insights.headline(regs, tomorrow, scope="竹東", days=days, today_iso=today["date"], taipei=tp, slots=slots),
             "warning": warn["text"] if warn else None,
             "warning_items": warn["items"] if warn else [],
             "days": [{**d, "wx": d["wx"][:2]} for d in days[:7]]}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """天氣晚報：約 19:00 推一次 LINE（圖卡＋一行摘要；圖出不來就傳文字版）。
-內容：明天竹東重點、冷空氣分級、趨勢、低溫特報、五區。
+內容：明天竹東重點、冷空氣分級、趨勢、低溫特報、六區。
 用法: evening.py build <資料目錄> <狀態檔> <圖卡目錄> <待送檔>    部署前：產圖放進網站
       evening.py send  <資料目錄> <狀態檔> <待送檔>              部署後：傳 LINE
 環境變數 EVENING_MODE: auto（排程，19:00–21:00）/ preview（只印不傳）/ send（立刻傳）
@@ -154,9 +154,9 @@ def region_lines(key, day, get, card=None):
         summaries = {c: morning.county_summary(data[c], day) for _, cs in morning.REGIONS for c in cs if c in data}
         regs = morning.regions(summaries)
         for line in morning.span_log(summaries):
-            print("晚報五區區間", line)
+            print("晚報六區區間", line)
     except Exception as e:
-        print("晚報：五區預報讀不到", type(e).__name__)
+        print("晚報：六區預報讀不到", type(e).__name__)
         return ["各區：縣市預報抓不到"]
     out = ["六區（明天 6 時後，區內最低到最高）"]
     for r in regs:

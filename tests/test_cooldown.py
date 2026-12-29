@@ -1,5 +1,5 @@
 import os, sys, tempfile, unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import fetch, morning, cooldown
 
@@ -17,6 +17,12 @@ def records(day, hi, pop):
     return {"Locations": [{"Location": locs}]}
 
 
+def next_day(day, hi, pop):
+    data = morning.counties(records(day, hi, pop))
+    return {"next_regs": morning.regions({c: morning.county_summary(el, day) for c, el in data.items()}),
+            "regs_made": "2026-12-10T05:40:00+08:00"}
+
+
 class Cool(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
@@ -26,13 +32,16 @@ class Cool(unittest.TestCase):
         os.makedirs(self.mo)
 
     def today(self, hi=26, day="2026-12-10"):
+        self.today_hi, self.day = hi, day
         morning.dump(os.path.join(self.mo, "state.json"),
                      {"date": day, "regs": [{"name": n, "lo": 18, "hi": hi} for n, _ in morning.REGIONS]})
 
     def build(self, now, mode="auto", hi=20, pop=10):
-        return cooldown.build(self.out, self.st, self.mo, now, mode, "k",
-                              get_records=lambda: records(f"{now.date() + __import__('datetime').timedelta(days=1)}", hi, pop),
-                              draw=lambda p, *a: open(p, "wb").write(b"x"))
+        path = os.path.join(self.mo, "state.json")
+        state = morning.load(path)
+        if state:                            # 早報同一次抓取存下的明天各區
+            morning.dump(path, {**state, **next_day(f"{now.date() + timedelta(days=1)}", hi, pop)})
+        return cooldown.build(self.out, self.st, self.mo, now, mode, draw=lambda p, *a: open(p, "wb").write(b"x"))
 
     def send(self, now, mode="auto", ok=True):
         return cooldown.push(self.st, now, mode, ENV, sender=lambda *a: ok)
@@ -106,6 +115,14 @@ class Cool(unittest.TestCase):
         self.today(hi=26)
         self.assertTrue(self.build(at(12), mode="preview", hi=25))
         self.assertFalse(self.send(at(12), mode="preview"))
+
+    def test_same_fetch_only(self):
+        self.today(hi=26)                                  # 沒有同一版的明天預報 → 不拿別版湊
+        self.assertFalse(cooldown.build(self.out, self.st, self.mo, at(18), "auto", draw=None))
+        regs = [{"name": "竹、苗", "lo": 18, "hi": 26, "pops": []}]
+        early = morning.baseline(None, at(6), regs, [{"name": "竹、苗", "hi": 20}])
+        late = morning.baseline(early, at(17), regs, [{"name": "竹、苗", "hi": 99}])
+        self.assertEqual((late["next_regs"][0]["hi"], late["regs_made"]), (20, early["regs_made"]))
 
     def test_publish_keeps_recent(self):
         h = os.path.join(self.st, "hist")
