@@ -30,6 +30,14 @@ class NineStates(unittest.TestCase):
                 self.assertEqual(card["alert"]["state"] == "active", n == 4)            # 橫幅只在狀態 4
                 self.assertEqual(card["felt_red"], n in (4, 7))                          # 紅字只給嚴寒／極端炎熱
 
+    def test_wet_headline_no_umbrella(self):
+        # 12/29 09:11 裁決第 1 點：「降雨機率偏高」只講事實，不寫出門帶傘
+        v = got(lo=19, hi=23, pops=(60, 40, 50, 40), wx="陰", today=23, taipei=19, felt=(19, 23))
+        self.assertEqual((v["state"], v["head"]), (8, "降雨機率偏高"))
+        for n, (_, _, kw) in NINE.items():
+            self.assertNotIn("傘", state(**kw)[0]["verdict"]["head"])
+            self.assertNotIn("傘", state(**kw)[1])
+
     def test_incomplete(self):
         card, _, log = state(**NINE[9][2])
         self.assertEqual(card["alert"]["state"], "unknown")

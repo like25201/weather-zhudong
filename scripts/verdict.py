@@ -133,7 +133,7 @@ def judge(card):
         state, head = 8, f"{level}影響，早晚偏冷"
         used.add("cold")
     elif wet:
-        state, head = 8, "降雨機率偏高，出門帶傘"
+        state, head = 8, "降雨機率偏高"   # 只講降雨事實，不寫帶傘（12/29 09:11 裁決第 1 點）
     elif sky == "晴" and top is not None and top <= RAIN_LOW and hi is not None and NICE[0] <= hi <= NICE[1]:
         state, head = 1, "晴朗舒適" + ("，早晚稍涼" if lo is not None and lo <= COOL_LO else "")
     elif hot(card) and (card.get("rh") or 0) >= MUGGY_RH and top is not None and top <= RAIN_DRY:
