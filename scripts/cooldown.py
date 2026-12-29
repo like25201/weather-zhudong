@@ -11,7 +11,7 @@ import morning
 
 START, END = clock(17, 30), clock(21, 0)
 DROP_MIN = 4          # 任一區明天最高溫比今天低這麼多（°C）才提示
-RAIN_MIN = 50         # 任一區降雨機率達這個值（%），標「有雨帶傘」
+RAIN_MIN = 50         # 任一區降雨機率達這個值（%），標「有雨」（只講事實，不寫帶傘）
 KEEP = 3              # 網站上保留幾張，LINE 聊天室裡的舊圖連結才不會馬上失效
 WX = {"rain": "容易下雨", "sunrain": "陰短暫雨", "cloud": "多雲時陰", "suncloud": "晴時多雲", "sun": "晴朗"}
 WXCOLOR = {"容易下雨": morning.BLUE, "陰短暫雨": morning.TEAL, "多雲時陰": "#8C97AD", "晴時多雲": "#F2A93B", "晴朗": "#F2A93B"}
@@ -37,7 +37,7 @@ def tips(res):
     rows, rain = res["rows"], res["rain"]
     highs = [r["mh"] for r in rows if r["mh"] is not None]
     lows = [r["ml"] for r in rows if r["ml"] is not None]
-    first = (f"{'／'.join(rain)}降雨機率 {RAIN_MIN}% 以上，出門帶雨具。" if rain
+    first = (f"{'／'.join(rain)}降雨機率 {RAIN_MIN}% 以上。" if rain
              else (f"各區明天最高約 {min(highs)}～{max(highs)}°。" if highs else "明天各區預報不完整。"))
     if not lows:
         return [first]
@@ -73,7 +73,7 @@ def render(path, res, note, now):
     d.text((80, 78), "明天轉涼" if res["triggered"] else "明天預報", font=f(76, "Bold"), fill="#FFFFFF")
     if res["rain"]:
         d.rounded_rectangle([412, 100, 572, 154], 27, fill="#FFFFFF")
-        d.text((492, 127), "有雨帶傘", font=f(30, "Bold"), fill=BLUE, anchor="mm")
+        d.text((492, 127), "有雨", font=f(30, "Bold"), fill=BLUE, anchor="mm")
         sub = "有雨：" + "、".join(res["rain"])
     else:
         sub = "早晚偏涼，注意增減衣物" if res["triggered"] else "明天各區預報"

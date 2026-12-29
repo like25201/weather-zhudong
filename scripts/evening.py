@@ -190,6 +190,8 @@ def compose(fc, now, key, get, felt_doc=None, card=None):
         days = []
     lines = [f"天氣晚報｜明天 {md(day)} 竹東{hnote}"]
     low = feel.lowest(felt_doc, day, 0, now)          # 和氣溫同一段：明天 0–23 時
+    if low is not None and feel.redundant(felt_doc, day, 0, low[0], dict(_rows(hourly, "溫度", "Temperature", day))):
+        low = None
     felt = None if low is None else feel.phrase(low, morning.taipei_lows_from(fc).get(day))
     card.update(day=day, note=hnote, wnote=wnote)
     lines += home_lines(hourly, day, felt, card)

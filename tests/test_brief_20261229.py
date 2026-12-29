@@ -3,7 +3,7 @@ import os, sys, unittest
 from datetime import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
-import feel, fetch, insights, morning
+import cooldown, evening, feel, fetch, insights, morning
 
 NOW = datetime(2026, 12, 29, 5, 40, tzinfo=fetch.TPE)
 DAY = "2026-12-29"
@@ -127,6 +127,58 @@ class RainTitle(unittest.TestCase):
 
     def test_no_estimate_no_title(self):
         self.assertEqual(morning.rain_title([], None), [])
+
+class EveningFelt(unittest.TestCase):
+    """08:29 裁決第 3 點：晚報套同一條體感省略規則。"""
+    def text(self, value, temps=((0, 16), (6, 15), (12, 20), (18, 17)), hour=6):
+        def no_net(*a):
+            raise RuntimeError("測試不連網")
+        fc = {"hourly": {"ok": True, "data": {"溫度": rows("Temperature", temps)}}}
+        card = {}
+        out = evening.compose(fc, datetime(2026, 12, 28, 19, 5, tzinfo=fetch.TPE), "", no_net,
+                              felt_doc(value, hour), card)[0]
+        return out, card
+
+    def test_not_below_day_low_is_omitted(self):
+        for value in (15, 16):
+            out, card = self.text(value)
+            self.assertNotIn("體感", out)
+            self.assertIsNone(card["felt"])
+
+    def test_close_to_same_hour_is_omitted(self):
+        self.assertNotIn("體感", self.text(14)[0])
+
+    def test_two_below_is_shown(self):
+        self.assertIn("清晨體感約 13°", self.text(13)[0])
+
+    def test_cold_feel_shown_even_if_close(self):
+        self.assertIn("體感約 9°", self.text(9, ((0, 11), (6, 10), (12, 16), (18, 14)))[0])
+
+
+class NoUmbrella(unittest.TestCase):
+    """08:29 裁決第 2 點：只講降雨事實，不寫帶傘。"""
+    def test_headline(self):
+        r = {"name": "竹、苗", "lo": 17, "hi": 20, "pops": [70, 60, 50], "wx": ["短暫雨"], "rh": 94}
+        line = insights.headline([r])
+        self.assertIn("降雨機率最高 70%", line)
+        for word in ("傘", "雨具"):
+            self.assertNotIn(word, line)
+
+    def test_cooldown_tips(self):
+        res = {"rows": [{"mh": 20, "ml": 15}], "rain": ["北、桃"]}
+        text = "".join(cooldown.tips(res))
+        self.assertIn("北、桃降雨機率 50% 以上。", text)
+        for word in ("傘", "雨具"):
+            self.assertNotIn(word, text)
+
+    def test_no_umbrella_left_in_push_sources(self):
+        base = os.path.join(os.path.dirname(__file__), "..", "scripts")
+        for name in ("morning.py", "insights.py", "cooldown.py", "evening.py"):
+            with open(os.path.join(base, name), encoding="utf-8") as f:
+                text = f.read()
+            for phrase in ("記得帶傘", "出門帶", "有雨帶傘"):
+                self.assertNotIn(phrase, text, name)
+
 
 if __name__ == "__main__":
     unittest.main()

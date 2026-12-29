@@ -28,7 +28,8 @@ class TestMultiWarning(unittest.TestCase):
         self.assertIn("12/19", warn["text"])
         self.assertIn("降雨機率升至 80%", warn["text"])
         self.assertIn("保暖", warn["text"])
-        self.assertIn("帶傘", warn["text"])
+        self.assertNotIn("帶傘", warn["text"])
+        self.assertIn("降雨機率升至", warn["text"])
 
     def test_same_day_merged_one_item(self):
         # 同一天低溫＋降雨合併一筆，不重複列
@@ -36,7 +37,8 @@ class TestMultiWarning(unittest.TestCase):
         warn = insights.early_warning(days)
         self.assertEqual(len(warn["items"]), 1)
         self.assertIn("保暖", warn["items"][0]["text"])
-        self.assertIn("帶傘", warn["items"][0]["text"])
+        self.assertNotIn("帶傘", warn["items"][0]["text"])
+        self.assertIn("降雨機率升至", warn["items"][0]["text"])
 
     def test_outside_window_not_listed(self):
         # 第4天（12/20 低溫12°）窗口外不列

@@ -190,13 +190,14 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
                 if start >= hour:
                     return f"竹東自 {md(start)}起連續{least}約 {total} 小時在 {limit}° 以下{open_end}"
                 done = round((hour - start).total_seconds() / 3600)
-                done_least = "至少" if head_unknown else ""
-                if head_unknown:
+                if head_unknown:                # 起點早於手上資料：不能把手上第一筆說成起點
                     least = "至少"
-                head = f"竹東已連續{done_least}約 {done} 小時在 {limit}° 以下"
+                    head = f"竹東最晚自 {md(start)}起已至少約 {done} 小時在 {limit}° 以下"
+                else:
+                    head = f"竹東自 {md(start)}起已約 {done} 小時在 {limit}° 以下"
                 if warmed:
-                    return f"{head}，預計到 {md(last)}、整段{least}約 {total} 小時"
-                return f"{head}，整段{least}約 {total} 小時{open_end}"
+                    return f"{head}、預計到 {md(last)}、整段{least}約 {total} 小時"
+                return f"{head}、整段{least}約 {total} 小時{open_end}"
             start = None
         if t is not None and v is not None and v <= limit:
             start = last = t
@@ -339,7 +340,7 @@ def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today
     pop, slot = peak if peak else (0, "")
     phrase = region_phrase(home)
     if pop >= 60:
-        parts.append(f"{slot}{scope}降雨機率最高 {pop}%，出門記得帶傘")
+        parts.append(f"{slot}{scope}降雨機率最高 {pop}%")
     elif pop >= 40:
         parts.append(f"{scope}{slot}有短暫雨機會（{pop}%），{phrase}")
     else:
@@ -452,7 +453,7 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
     且較今日上升 >=30 個百分點。回傳含事件日期的 dict 供去重。
 
     措辭分級（修正包3，2026-12-15 實測教訓）：提醒只提實際觸發的
-    原因——只有低溫就只提保暖，降雨機率達門檻才提降雨/帶傘，
+    原因——只有低溫就只提保暖，降雨只講機率事實、不提帶傘（20261229-01），
     降溫提降幅。舊版固定寫「留意保暖與降雨」，12/16 降雨機率
     僅 0%/20% 也提降雨，屬過度警示、傷信任。
     """
@@ -483,7 +484,6 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
         cpop = pop_of(cur)
         if cpop is not None and cpop >= 60 and cpop - base_pop >= 30:
             tags.append(f"降雨機率升至 {round(cpop)}%")
-            advice.append("出門記得帶傘")
         if tags:
             hits.append((cur["date"], tags, advice))
     if not hits:
@@ -495,8 +495,8 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
     for date, tags, advice in hits:
         label = f"{int(date[5:7])}/{int(date[8:10])}"
         items.append({"date": date,
-                      "text": f"{label} 竹東一帶將有明顯變化（{'、'.join(tags)}），"
-                              f"請{'，'.join(advice)}。"})
+                      "text": f"{label} 竹東一帶將有明顯變化（{'、'.join(tags)}）"
+                              + (f"，請{'，'.join(advice)}" if advice else "") + "。"})
     lines = "\n".join("・" + it["text"] for it in items)
     return {"date": items[0]["date"], "items": items,
             "text": f"天氣提前預警：\n{lines}\n資料：中央氣象署一週預報。"}

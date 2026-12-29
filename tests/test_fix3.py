@@ -14,7 +14,7 @@ def day(date, lo, hi, pop):
 
 class TestWarningWording(unittest.TestCase):
     def test_low_temp_only_no_rain_mention(self):
-        # 2026-12-16 實測情境：低溫13°、降雨機率20% → 只提保暖，不提降雨/帶傘
+        # 2026-12-16 實測情境：低溫13°、降雨機率20% → 只提保暖，不提降雨
         days = [day("2026-12-15", 13, 21, 10), day("2026-12-16", 13, 25, 20)]
         warn = insights.early_warning(days)
         self.assertIsNotNone(warn)
@@ -23,13 +23,14 @@ class TestWarningWording(unittest.TestCase):
         self.assertNotIn("帶傘", warn["text"])
 
     def test_cold_and_rain_mentions_both(self):
-        # 12/19-20 型情境：低溫13°＋降雨機率80% → 保暖與帶傘都提
+        # 12/19-20 型情境：低溫13°＋降雨機率80% → 保暖與降雨機率都講、不提帶傘
         days = [day("2026-12-17", 16, 24, 20), day("2026-12-18", 16, 23, 40),
                 day("2026-12-19", 13, 19, 80)]
         warn = insights.early_warning(days)
         self.assertIn("12/19", warn["text"])
         self.assertIn("保暖", warn["text"])
-        self.assertIn("帶傘", warn["text"])
+        self.assertNotIn("帶傘", warn["text"])
+        self.assertIn("降雨機率升至", warn["text"])
         self.assertIn("降雨機率升至 80%", warn["text"])
 
     def test_drop_only_mentions_drop(self):
@@ -42,7 +43,8 @@ class TestWarningWording(unittest.TestCase):
     def test_rain_only_no_warmth(self):
         days = [day("2026-12-15", 19, 26, 10), day("2026-12-16", 19, 25, 70)]
         warn = insights.early_warning(days)
-        self.assertIn("帶傘", warn["text"])
+        self.assertNotIn("帶傘", warn["text"])
+        self.assertIn("降雨機率升至", warn["text"])
         self.assertNotIn("保暖", warn["text"])
 
     def test_calm_none(self):

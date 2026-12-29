@@ -77,6 +77,18 @@ def phrase(low, taipei_low):
     return f"{period}體感約 {value}°{word}（模式估算）"
 
 
+def redundant(doc, day, start_hour, value, temps):
+    """體感沒有多給資訊就省略（任務 20261229-01，早晚報同一條）：不低於當日低溫，或和同時段氣溫
+    差不到 2° 又沒到寒冷（≤10°）／悶熱（≥30°）。value＝lowest() 的體感值；temps＝{時: 氣溫}。"""
+    if value is None or not temps:
+        return False
+    at = {int(r["t"][11:13]): float(r["at"]) for r in doc["data"]
+          if r["t"].startswith(day) and r["at"] is not None}
+    air = temps.get(min(range(start_hour, 24), key=at.get))      # lowest() 已確認這段齊全
+    plain = air is not None and abs(value - air) < 2 and 10 < value < 30
+    return value >= min(temps.values()) or plain
+
+
 def today_line(fc, doc, now, taipei_low):
     """早報用：「竹東今天 8–11°，清晨體感約 3°（模式估算）」。氣溫（氣象署逐時預報）與體感
     都取今天 6 時以後；任一邊缺就整句不寫（回 None）。
@@ -96,12 +108,7 @@ def today_line(fc, doc, now, taipei_low):
     if not temps or min(temps) > 9 or max(temps) < 15:
         return None
     base = f"竹東今天 {min(temps.values()):g}–{max(temps.values()):g}°"
-    at = {int(r["t"][11:13]): float(r["at"]) for r in doc["data"]
-          if r["t"].startswith(day) and r["at"] is not None}
-    value, hour = low[0], min(range(6, 24), key=at.get)          # lowest() 已確認 6–23 時齊全
-    air = temps.get(hour)
-    plain = air is not None and abs(value - air) < 2 and 10 < value < 30
-    if value >= min(temps.values()) or plain:
+    if redundant(doc, day, 6, low[0], temps):
         return base
     return f"{base}，{phrase(low, taipei_low)}"
 
