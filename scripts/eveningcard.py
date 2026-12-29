@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""晚報圖卡（任務 20261226-02，版面照預覽 f0d50b4）。欄位由 evening.compose 填，和文字版同一次計算。
+"""晚報圖卡（任務 20261226-02；20261228-01 改成依當天狀態呈現，判定在 verdict.py）。欄位由 evening.compose 填，和文字版同一次計算。
 缺資料的欄位照寫「無資料／未確認」，不補值。"""
 import re
 from datetime import date
@@ -35,64 +35,71 @@ def draw(d, stamp):
         c.rounded_rectangle([x0, y0, x1, y1], 24, fill=fill, outline=LINE, width=2)
 
     full = W - 2 * M - 2 * P
+    v = d["verdict"]
+
+    def wrap(s, size, width, weight="Bold"):
+        """依寬度換行；優先在「；」「，」後斷，放不下才逐字斷。"""
+        out, line = [], ""
+        for piece in re.findall(r"[^；，、]*[；，、]?", s):
+            if line and c.textlength(line + piece, font=font(size, weight)) > width:
+                out.append(line)
+                line = ""
+            for ch in piece:
+                if c.textlength(line + ch, font=font(size, weight)) > width:
+                    out.append(line)
+                    line = ""
+                line += ch
+        return [x.rstrip("；") for x in out + [line] if x]
+
     day = date.fromisoformat(d["day"])
     text(M, 28, f"明天 {day.month}/{day.day}（{'一二三四五六日'[day.weekday()]}）竹東", 64)
-    y = 130
+    y = 118
     if d.get("note"):
-        text(M, 112, d["note"], 28, RED, width=W - 2 * M)
-        y = 160
+        text(M, y, d["note"], 28, SUB, width=W - 2 * M)
+        y += 42
+    for part in wrap(v["head"], 54, W - 2 * M):
+        text(M, y, part, 54)
+        y += 70
+    for part in wrap(v["basis"], 32, W - 2 * M, "Regular"):
+        text(M, y, part, 32, SUB, False)
+        y += 46
+    y += 14
 
-    box(y, y + 390)
-    if d.get("temp"):
-        text(W / 2, y + 4, d["temp"], 170, BLUE, anchor="ma", width=full)
-        text(W / 2, y + 240, f"溫差 {d['diff']}", 40, SUB, anchor="ma")
-    else:
-        text(W / 2, y + 120, "氣溫：逐時資料不齊", 64, SUB, anchor="ma", width=full)
-    if d.get("felt"):
-        text(W / 2, y + 305, d["felt"], 46, RED, anchor="ma", width=full)
-
-    y += 406
-    # 有事才畫：沒有特報、冷空氣未達分級就不佔版面；「抓不到資料」不等於沒事，留一行灰字
     a = d["alert"]
-    if a["state"] == "active":
+    if a["state"] == "active":                 # 大橫幅只給生效中的官方低溫特報
         fill = next((v for k, v in (("紅", RED), ("橙", ORANGE), ("黃", YELLOW)) if k in a["color"]), YELLOW)
         c.rounded_rectangle([M, y, W - M, y + 182], 24, fill=fill)
         text(W / 2, y + 16, f"低溫特報 {a['color']}", 62, "#FFFFFF", anchor="ma", width=full)
         text(W / 2, y + 108, f"{a['home'].split('（')[0]}・到 {a['until']}", 40, "#FFFFFF", anchor="ma", width=full)
         y += 198
 
-    graded = d["level"] not in ("未達分級", "不定級")
-    parts = lasting_lines(d.get("lasting"))
-    if d.get("radiative"):                      # 「…有輻射冷卻：三項依據」拆兩行
-        head, _, proof = d["radiative"].partition("：")
-        parts += [head] + ([proof] if proof else [])
-    if graded or parts:
-        height = 100 + 54 * len(parts) + 28 if parts else 100
-        box(y, y + height)
-        text(M + P, y + 20, f"冷空氣　{d['level']}" if graded else "低溫提醒", 54, RED)
-        if graded and d.get("taipei"):
-            text(W - M - P, y + 36, f"預報・台北低溫 {d['taipei']}", 34, SUB, False, "ra")
-        for i, part in enumerate(parts):
-            text(M + P, y + 100 + 54 * i, part, 40, width=full)
-        y += height + 16
+    height = 390 if d.get("card_felt") else 310
+    box(y, y + height)
+    if d.get("temp"):
+        text(W / 2, y + 4, d["temp"], 170, BLUE, anchor="ma", width=full)
+        text(W / 2, y + 240, f"溫差 {d['diff']}", 40, SUB, anchor="ma")
+    else:
+        text(W / 2, y + 120, "氣溫：逐時資料不齊", 64, SUB, anchor="ma", width=full)
+    if d.get("card_felt"):
+        text(W / 2, y + 305, d["card_felt"], 46, RED if d.get("felt_red") else INK, anchor="ma", width=full)
+    y += height + 16
 
-    missing = ([] if a["state"] != "unknown" else ["低溫特報：這次抓不到資料，未確認"]) \
-        + ([] if d["level"] != "不定級" else ["冷空氣：沒有台北預報資料，不定級"])
-    for line in missing:
-        text(M + 8, y, line, 36, SUB, width=W - 2 * M - 16)
-        y += 56
+    if v["rain"]:                              # 全天 ≤20% 壓成一行
+        box(y, y + 100)
+        text(W / 2, y + 50, v["rain"], 42, anchor="mm", width=full)
+        y += 118
+    else:
+        box(y, y + 226)
+        text(M + P, y + 16, "降雨機率", 36, SUB)
+        if not d["pops"]:
+            text(W / 2, y + 100, "無資料", 62, SUB, anchor="ma")
+        for i, (name, pop) in enumerate(d["pops"]):
+            x = M + (W - 2 * M) * (2 * i + 1) / 8
+            text(x, y + 68, name, 40, anchor="ma")
+            text(x, y + 120, pop, 62, BLUE, anchor="ma", width=(W - 2 * M) / 4 - 16)
+        y += 244
 
-    box(y, y + 226)
-    text(M + P, y + 16, "降雨機率", 36, SUB)
-    if not d["pops"]:
-        text(W / 2, y + 100, "無資料", 62, SUB, anchor="ma")
-    for i, (name, pop) in enumerate(d["pops"]):
-        x = M + (W - 2 * M) * (2 * i + 1) / 8
-        text(x, y + 68, name, 40, anchor="ma")
-        text(x, y + 120, pop, 62, BLUE, anchor="ma", width=(W - 2 * M) / 4 - 16)
-
-    y += 244
-    text(M + 8, y, f"之後兩天　{d['trend']}{d.get('wnote', '')}", 36, SUB, width=W - 2 * M - 16)
+    text(M + 8, y, f"之後兩天　{d['outlook']}{d.get('wnote', '')}", 36, SUB, width=W - 2 * M - 16)
     y += 56
     half = (W - 2 * M - 16) / 2
     for i, (label, temp, pop) in enumerate(d["next"]):
@@ -127,6 +134,12 @@ def draw(d, stamp):
         text(W - M - P, yy, r["word"], 46, anchor="rm", width=240)
 
     y += rows * 90 + 18
-    text(M + 8, y, d["source"], 28, SUB, False, width=W - 2 * M - 16)
+    # Liu 12/29 19:3x：沒有特報、冷空氣未達分級就不寫；「抓不到資料」不等於沒事，頁尾留灰字
+    missing = ([] if a["state"] in ("active", "none") else ["低溫特報：這次抓不到資料，未確認"]) \
+        + ([] if d.get("level") != "不定級" else ["冷空氣：沒有台北預報資料，不定級"])
+    for line in missing:
+        text(M + 8, y, line, 28, SUB, False, width=W - 2 * M - 16)
+        y += 40
+    text(M + 8, y, d["card_source"], 28, SUB, False, width=W - 2 * M - 16)
     text(M + 8, y + 40, stamp, 28, SUB, False)
     return img.crop((0, 0, W, y + 100))

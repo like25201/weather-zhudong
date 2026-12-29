@@ -179,7 +179,7 @@ class EveningCard(unittest.TestCase):
         card = {}
         self.assertIsNone(evening.cold_line({"2026-12-25": 18}, "2026-12-25", card))
         self.assertIsNone(evening.alert_line("k", NOW, lambda *a: records(), card))
-        out = evening.summary({**card, "day": "2026-12-25"})
+        out = evening.summary({**card, "day": "2026-12-25", "verdict": {"head": "陰天為主，雨機率不高"}})   # 28-01 摘要帶主標
         self.assertNotIn("特報", out)
         self.assertIn("不定級", evening.cold_line({}, "2026-12-25"))
 
