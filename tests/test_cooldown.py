@@ -38,19 +38,47 @@ class Cool(unittest.TestCase):
         return cooldown.push(self.st, now, mode, ENV, sender=lambda *a: ok)
 
     def test_drop_threshold(self):
-        row = lambda hi: {"name": "北～苗", "lo": 18, "hi": hi}
-        reg = lambda hi, pops=(10, None, None): {"name": "北～苗", "lo": 17, "hi": hi, "pops": list(pops), "wx": []}
+        row = lambda hi: {"name": "竹、苗", "lo": 18, "hi": hi}
+        reg = lambda hi, pops=(10, None, None): {"name": "竹、苗", "lo": 17, "hi": hi, "pops": list(pops), "wx": []}
         self.assertTrue(cooldown.analyze([row(26)], [reg(22)])["triggered"])
         self.assertFalse(cooldown.analyze([row(26)], [reg(23)])["triggered"])
 
+    def test_only_home_region_triggers(self):
+        # 瓜瓜 2026-12-30 07:47：竹苗降 3° 不推、4° 推；他區降 4° 而竹苗 0° 不推
+        today = [{"name": n, "lo": 18, "hi": 26} for n, _ in morning.REGIONS]
+        def run(home, north):
+            his = {"竹、苗": 26 - home, "北、桃": 26 - north}
+            return cooldown.analyze(today, [{"name": n, "lo": 17, "hi": his.get(n, 26), "pops": [10, 10, 10], "wx": []}
+                                            for n, _ in morning.REGIONS])
+        self.assertFalse(run(3, 0)["triggered"])
+        self.assertEqual((run(4, 0)["triggered"], run(4, 0)["max_drop"]), (True, 4))
+        other = run(0, 4)
+        self.assertEqual((other["triggered"], other["max_drop"]), (False, 0))
+        self.assertEqual([r["drop"] for r in other["rows"] if r["name"] == "北、桃"], [4])   # 他區數字仍在表內
+        self.assertEqual(run(4, 9)["max_drop"], 4)                                          # 主標數字不用他區的
+
+    def test_tips_only_home_facts_no_gear(self):
+        reg = lambda n, lo, pop: {"name": n, "lo": lo, "hi": 22, "pops": [pop, None, None], "wx": []}
+        res = cooldown.analyze([], [reg("竹、苗", 17, 10), reg("基、宜", 12, 90), reg("花、東", 12, 90)])
+        self.assertEqual(cooldown.tips(res), ["竹苗明天最低約 17°，最高約 22°。", "竹苗降雨機率最高 10%。"])
+        self.assertEqual(res["rain"], [])                                                   # 他區下雨不標「有雨」
+        self.assertFalse([w for w in ("外套", "防風", "防水", "傘", "加一件", "衣") if w in "".join(cooldown.tips(res))])
+
+    def test_preview_build_is_not_sent_by_next_scheduled_round(self):
+        self.today(hi=26)
+        self.assertTrue(self.build(at(7, 40), mode="preview", hi=20))
+        self.assertFalse(self.send(at(7, 41)))
+        self.assertTrue(self.build(at(18), hi=20))          # 排程時段照常重新判定、傳送
+        self.assertTrue(self.send(at(18, 2)))
+
     def test_rain_tag_at_50(self):
-        row = {"name": "北～苗", "lo": 18, "hi": 26}
-        reg = lambda p: {"name": "北～苗", "lo": 17, "hi": 22, "pops": [p, 10, None], "wx": []}
-        self.assertEqual(cooldown.analyze([row], [reg(50)])["rain"], ["北～苗"])
+        row = {"name": "竹、苗", "lo": 18, "hi": 26}
+        reg = lambda p: {"name": "竹、苗", "lo": 17, "hi": 22, "pops": [p, 10, None], "wx": []}
+        self.assertEqual(cooldown.analyze([row], [reg(50)])["rain"], ["竹、苗"])
         self.assertEqual(cooldown.analyze([row], [reg(49)])["rain"], [])
 
     def test_missing_today_is_none(self):
-        res = cooldown.analyze([], [{"name": "北～苗", "lo": 17, "hi": 22, "pops": [None] * 3, "wx": []}])
+        res = cooldown.analyze([], [{"name": "竹、苗", "lo": 17, "hi": 22, "pops": [None] * 3, "wx": []}])
         self.assertIsNone(res["max_drop"])
         self.assertFalse(res["triggered"])
 

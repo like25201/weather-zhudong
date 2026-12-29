@@ -165,9 +165,9 @@ class NoUmbrella(unittest.TestCase):
             self.assertNotIn(word, line)
 
     def test_cooldown_tips(self):
-        res = {"rows": [{"mh": 20, "ml": 15}], "rain": ["北、桃"]}
+        res = {"rows": [{"name": "竹、苗", "mh": 20, "ml": 15, "pop": 60}], "rain": ["竹、苗"]}
         text = "".join(cooldown.tips(res))
-        self.assertIn("北、桃降雨機率 50% 以上。", text)
+        self.assertIn("竹苗降雨機率最高 60%。", text)
         for word in ("傘", "雨具"):
             self.assertNotIn(word, text)
 

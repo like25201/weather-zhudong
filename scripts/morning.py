@@ -975,7 +975,8 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     if home:
         extra["home"] = home
         print("早報：", home)
-    lasting = insights.cold_duration((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"), now)
+    lasting = insights.cold_duration((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"), now,
+                                     day=now.date().isoformat())
     if lasting:
         extra["duration"] = lasting
     cooling = insights.radiative_cooling((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"),

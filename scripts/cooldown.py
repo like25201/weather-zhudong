@@ -10,8 +10,9 @@ import fetch
 import morning
 
 START, END = clock(17, 30), clock(21, 0)
-DROP_MIN = 4          # 任一區明天最高溫比今天低這麼多（°C）才提示
-RAIN_MIN = 50         # 任一區降雨機率達這個值（%），標「有雨」（只講事實，不寫帶傘）
+HOME = "竹、苗"       # 竹東所在區：觸發、主標、有雨標記、穿著提醒都只看這一區（瓜瓜 2026-12-30 07:47）
+DROP_MIN = 4          # 竹苗明天最高溫比今天低這麼多（°C）才提示；他區降溫只進表內
+RAIN_MIN = 50         # 竹苗降雨機率達這個值（%），標「有雨」（只講事實，不寫帶傘）
 KEEP = 3              # 網站上保留幾張，LINE 聊天室裡的舊圖連結才不會馬上失效
 WX = {"rain": "容易下雨", "sunrain": "陰短暫雨", "cloud": "多雲時陰", "suncloud": "晴時多雲", "sun": "晴朗"}
 WXCOLOR = {"容易下雨": morning.BLUE, "陰短暫雨": morning.TEAL, "多雲時陰": "#8C97AD", "晴時多雲": "#F2A93B", "晴朗": "#F2A93B"}
@@ -27,22 +28,24 @@ def analyze(today, tomorrow):
         drop = None if old.get("hi") is None or r["hi"] is None else old["hi"] - r["hi"]
         rows.append({"name": r["name"], "th": old.get("hi"), "tl": old.get("lo"), "mh": r["hi"], "ml": r["lo"],
                      "wx": WX.get(morning.kind(r)), "pop": max(pops) if pops else None, "drop": drop})
-    drops = [r["drop"] for r in rows if r["drop"] is not None]
-    biggest = max(drops) if drops else None
-    return {"rows": rows, "max_drop": biggest, "triggered": biggest is not None and biggest >= DROP_MIN,
-            "rain": [r["name"] for r in rows if r["pop"] is not None and r["pop"] >= RAIN_MIN]}
+    home = next((r for r in rows if r["name"] == HOME), {})
+    drop, pop = home.get("drop"), home.get("pop")
+    return {"rows": rows, "max_drop": drop, "triggered": drop is not None and drop >= DROP_MIN,
+            "rain": [HOME] if pop is not None and pop >= RAIN_MIN else []}
 
 
 def tips(res):
-    rows, rain = res["rows"], res["rain"]
-    highs = [r["mh"] for r in rows if r["mh"] is not None]
-    lows = [r["ml"] for r in rows if r["ml"] is not None]
-    first = (f"{'／'.join(rain)}降雨機率 {RAIN_MIN}% 以上。" if rain
-             else (f"各區明天最高約 {min(highs)}～{max(highs)}°。" if highs else "明天各區預報不完整。"))
-    if not lows:
-        return [first]
-    coat = "防風防水外套" if rain else ("保暖外套" if min(lows) <= 16 else "薄外套")
-    return [first, f"最低約 {min(lows)}°，早晚加一件{coat}。"]
+    """只講竹苗的低溫與降雨事實，不寫穿什麼、帶什麼。"""
+    home = next((r for r in res["rows"] if r["name"] == HOME), {})
+    lo, hi, pop = home.get("ml"), home.get("mh"), home.get("pop")
+    if lo is None or hi is None:
+        return ["竹苗明天預報不完整。"]
+    rain = "竹苗降雨機率無資料。" if pop is None else f"竹苗降雨機率最高 {pop}%。"
+    return [f"竹苗明天最低約 {lo}°，最高約 {hi}°。", rain]
+
+
+def drop_label(dr):
+    return "–" if dr is None else (f"-{dr}°" if dr > 0 else ("0°" if dr == 0 else f"+{-dr}°"))
 
 
 def number_font(size):
@@ -74,13 +77,13 @@ def render(path, res, note, now):
     if res["rain"]:
         d.rounded_rectangle([412, 100, 572, 154], 27, fill="#FFFFFF")
         d.text((492, 127), "有雨", font=f(30, "Bold"), fill=BLUE, anchor="mm")
-        sub = "有雨：" + "、".join(res["rain"])
+        sub = "竹苗有雨"
     else:
-        sub = "早晚偏涼，注意增減衣物" if res["triggered"] else "明天各區預報"
+        sub = "竹苗高溫比今天低" if res["triggered"] else "明天各區預報"
     d.text((80, 178), sub, font=f(34), fill="#E3ECFB")
     drop = res["max_drop"]
-    d.text((1000, 118), f"-{drop}°" if drop and drop > 0 else "–", font=number_font(96), fill="#FFFFFF", anchor="rm")
-    d.text((1000, 190), "最大降溫幅度", font=f(26), fill="#E3ECFB", anchor="rm")
+    d.text((1000, 118), drop_label(drop), font=number_font(96), fill="#FFFFFF", anchor="rm")
+    d.text((1000, 190), "竹苗高溫變化", font=f(26), fill="#E3ECFB", anchor="rm")
 
     # 表頭
     top = 290
@@ -101,8 +104,7 @@ def render(path, res, note, now):
         dr = r["drop"]
         strong = dr is not None and dr >= DROP_MIN
         d.rounded_rectangle([630, y + 24, 790, y + rh - 38], 36, fill=BLUE if strong else "#E3ECFB")
-        label = "–" if dr is None else (f"-{dr}°" if dr > 0 else ("0°" if dr == 0 else f"+{-dr}°"))
-        d.text((710, mid), label, font=number_font(40), fill="#FFFFFF" if strong else BLUE, anchor="mm")
+        d.text((710, mid), drop_label(dr), font=number_font(40), fill="#FFFFFF" if strong else BLUE, anchor="mm")
         if r["wx"]:
             d.ellipse([830, y + 31, 850, y + 51], fill=WXCOLOR[r["wx"]])
             d.text((862, y + 41), r["wx"], font=f(26, "Bold"), fill=INK, anchor="lm")
@@ -159,7 +161,7 @@ def build(outdir, statedir, morningdir, now, mode, key, get_records=None, draw=r
         return False
     os.makedirs(statedir, exist_ok=True)
     print("轉涼提示判斷", [(r["name"], r["th"], r["mh"], r["drop"], r["pop"]) for r in res["rows"]],
-          f"最大降溫={res['max_drop']} 達標={res['triggered']}（門檻 {DROP_MIN}°）")
+          f"竹苗降溫={res['max_drop']} 達標={res['triggered']}（門檻 {DROP_MIN}°）")
     # 決策留檔：各區今天/明天/降溫數字存進狀態，publish 時寫成 cool.json。
     # 以前只印在 Actions 日誌，事後（例如查 12/10 晚上有沒有觸發）無從查起。
     decision = {"rows": res["rows"], "max_drop": res["max_drop"], "drop_min": DROP_MIN,
@@ -204,7 +206,9 @@ def push(statedir, now, mode, env, sender=morning.push_image):
     state = morning.load(state_path)
     if mode == "preview" or not state or state.get("date") != now.date().isoformat() or not state.get("name"):
         return False
-    if mode == "auto" and (state.get("sent") or not state.get("triggered")):
+    # decided 只有排程時段內的 auto 產圖才是 True：推版／預覽留下的圖不能被下一輪排程當待送件傳出去
+    # （2026-12-30 07:4x 合併推版後，預覽圖在早上被傳進 LINE）
+    if mode == "auto" and (state.get("sent") or not state.get("triggered") or not state.get("decided")):
         return False
     token, user, site = (env.get(k, "").strip() for k in ("LINE_TOKEN", "LINE_USER_ID", "SITE_URL"))
     if not (token and user and site):
