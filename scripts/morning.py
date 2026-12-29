@@ -1047,7 +1047,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     warning = ins_data.get("warning")
     warning_items = ins_data.get("warning_items") or []
     # 修正包6：鄉鎮一週降雨機率缺值日（如 12/20 pop=None）回退縣市（竹苗）
-    # 降雨機率重算預警，12/20 這類日子也要提帶傘；重算失敗沿用原預警。
+    # 降雨機率重算預警，12/20 這類日子也要提降雨；重算失敗沿用原預警。
     try:
         county_pops = {d["date"]: d["pop"] for d in dict(region_days).get("竹、苗", [])
                        if d.get("pop") is not None}
@@ -1078,6 +1078,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
                       "warning_sent_items": (state or {}).get("warning_sent_items") or [],
+                      "warning_sent_marks": (state or {}).get("warning_sent_marks") or {},
                       "warning_sent": (state or {}).get("warning_sent"),
                       "warn_image_pending": (state or {}).get("warn_image_pending") if same_day else None,
                       "sent": same_day and state.get("sent", False),
@@ -1188,20 +1189,40 @@ def push(statedir, now, mode, env, sender=push_image):
         return False
     # 提前預警文字（修正包5 多筆並列）：逐筆去重，只推還沒推過的筆，
     # 新增一筆不會把舊筆重推一次。無 items 的舊 state 沿用整則去重。
+    # 去重鍵（12/29 09:11 裁決第 4 點）：目標日期×種類×嚴重程度，與文案無關；
+    # 舊版全文紀錄先讀成同一種鍵，所以文案改了也不重推，升級或新日期才推。
     # 失敗不影響早報已送出狀態。
     items = state.get("warning_items") or []
     if items:
         sent_items = state.get("warning_sent_items") or []
-        fresh = [it for it in items if it.get("text") not in sent_items]
+        sent_marks = insights.warn_sent_marks(state, now.date())
+        fresh = []
+        for it in items:
+            date, marks = insights.warn_item_marks(it, now.date())
+            if not marks:
+                # 讀不出種類（不該發生）：退回全文比對，寧可照舊不漏也不亂擋
+                if it.get("text") not in sent_items:
+                    fresh.append((it, date, marks))
+            elif insights.warn_is_fresh(date, marks, sent_marks):
+                fresh.append((it, date, marks))
+        for it, date, marks in fresh:
+            print(f"提前預警去重：{date} {marks} 要推（新種類、新日期或升級）")
+        if items and not fresh:
+            print(f"提前預警去重：{len(items)} 筆都推過，不重推")
+        fresh_items = [it for it, _, _ in fresh]
         if fresh:
-            warn = ("天氣提前預警：\n" + "\n".join("・" + it["text"] for it in fresh)
+            warn = ("天氣提前預警：\n" + "\n".join("・" + it["text"] for it in fresh_items)
                     + "\n資料：中央氣象署一週預報。")
             if env.get("SITE_URL", "").strip():
                 warn += "\n降雨預報：" + env["SITE_URL"].strip().rstrip("/") + "/#rain"
             try:
                 if notify.send(env, warn, str(uuid.uuid5(uuid.NAMESPACE_URL, "warn/" + warn))):
+                    for _, date, marks in fresh:
+                        if date and marks:
+                            sent_marks = insights.warn_merge(sent_marks, date, marks)
                     state = {**state, "warning_sent_items":
-                             sent_items + [it["text"] for it in fresh]}
+                             sent_items + [it["text"] for it in fresh_items],
+                             "warning_sent_marks": sent_marks}
                     # 預警圖跟著新預警筆一起推，去重同 warning_sent_items
                     site = env.get("SITE_URL", "").strip().rstrip("/")
                     failed = []

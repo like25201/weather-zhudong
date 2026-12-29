@@ -117,7 +117,7 @@ function renderNow() {
 }
 
 /* ---------- 出門準備（門檻為本頁自訂，依未來 12 小時鄉鎮預報） ---------- */
-function advice(at_, pops, winds) {
+function advice(at_, pops, winds, popFrom) {
   if (!at_.length) return null;
   const lo = Math.min(...at_), hi = Math.max(...at_);
   const tips = [lo < 12 ? "厚外套、保暖" : lo < 17 ? "穿外套" : lo < 22 ? "薄長袖或薄外套" : lo < 27 ? "短袖即可" : "輕薄透氣衣物"];
@@ -126,7 +126,8 @@ function advice(at_, pops, winds) {
   const pop = pops.length ? Math.max(...pops) : null;
   if (pop == null) tips.push("降雨機率無資料，出門前自行確認");
   if (!winds.length) tips.push("風速無資料");
-  if (pop >= 70) tips.push("一定要帶雨具"); else if (pop >= 30) tips.push("帶雨具備用");
+  // 只講降雨事實（機率＋時段），不寫帶傘／帶雨具（任務 20261229-01，瓜瓜 12/29 09:11 裁決）
+  if (pop >= 30) tips.push(popFrom ? `${popFrom}起降雨機率 ${pop}%` : `降雨機率 ${pop}%`);
   if (winds.length && Math.max(...winds) >= 8) tips.push("風大，注意防風");
   return {lo, hi, pop, tips};
 }
@@ -140,7 +141,13 @@ function renderWear() {
   const from = Date.now(), to = from + 12*3600e3;
   const vals = (el, key) => (d?.[el] || []).filter(r => Date.parse(r.end || r.t) > from && Date.parse(r.t) < to)
     .map(r => String(r[key] ?? "").replace(/^[<>]=?\s*/, "")).filter(v => v !== "" && !isNaN(+v)).map(Number);
-  const a = advice(vals("體感溫度","ApparentTemperature"), vals("3小時降雨機率","ProbabilityOfPrecipitation"), vals("風速","WindSpeed"));
+  const pops = vals("3小時降雨機率","ProbabilityOfPrecipitation");
+  // 最高降雨機率最早出現的時段起點（本地時間幾點），給「X 時起降雨機率 Y%」用
+  const peak = pops.length ? Math.max(...pops) : null;
+  const peakRow = peak == null ? null : (d?.["3小時降雨機率"] || []).find(r => Date.parse(r.end || r.t) > from && Date.parse(r.t) < to
+    && Number(String(r.ProbabilityOfPrecipitation ?? "").replace(/^[<>]=?\s*/, "")) === peak);
+  const popFrom = peakRow ? `${new Date(Math.max(Date.parse(peakRow.t), from)).getHours()} 時` : "";
+  const a = advice(vals("體感溫度","ApparentTemperature"), pops, vals("風速","WindSpeed"), popFrom);
   $("wear").hidden = !a;
   if (a) $("wear").innerHTML = `<h2>出門準備</h2><div>${a.tips.map(esc).join("・")}</div>
     <p class="src">未來 12 小時體感 ${a.lo}–${a.hi}°${a.pop == null ? "" : `，降雨機率最高 ${a.pop}%`}。建議門檻為本頁自訂。預報抓取 ${stamp(sec.fetched)}。</p>`;
