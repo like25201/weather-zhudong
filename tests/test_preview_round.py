@@ -41,14 +41,13 @@ class Guard(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    def test_no_push_no_deploy_no_main(self):
-        with open(os.path.join(ROOT, ".github", "workflows", "preview.yml"), encoding="utf-8") as f:
-            text = "\n".join(line.split("#")[0] for line in f.read().splitlines())
-        for word in ("LINE_", "NTFY", "SITE_URL", "pages", "id-token", "environment:", "branches: [main]",
-                     "workflow_dispatch", "schedule", "cache/save", "morning.py push", "evening.py send"):
-            self.assertNotIn(word, text)
-        pushes = [l.strip() for l in text.splitlines() if "git push" in l]
-        self.assertEqual(pushes, ["git push origin HEAD:claude/exciting-bardeen-a5ofby"])
+    def test_preview_workflow_removed(self):
+        # 瓜瓜 12/29 15:11 裁決：preview.yml 合併前刪掉；main 上不得有任何 workflow 推到 claude/ 分支
+        wf = os.path.join(ROOT, ".github", "workflows")
+        self.assertFalse(os.path.exists(os.path.join(wf, "preview.yml")))
+        for name in os.listdir(wf):
+            with open(os.path.join(wf, name), encoding="utf-8") as f:
+                self.assertNotIn("claude/exciting-bardeen", f.read(), name)
 
 
 if __name__ == "__main__":
