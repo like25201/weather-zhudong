@@ -155,17 +155,26 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
     時數＝起訖時間差。到資料尾端或缺值仍未回溫、或起點早於手上資料，只能寫「至少」。
     取最早一段尚未結束且達門檻的。
     """
-    from datetime import datetime, timedelta
+    return cold_run(sec, now, limit=limit, min_hours=min_hours)[0]
+
+
+def cold_run(sec, now, day=None, limit=DUR_LIMIT, min_hours=DUR_MIN):
+    """同 cold_duration，另回「這段有沒有蓋到 day（YYYY-MM-DD）」：(句子或 None, bool)。
+
+    蓋到＝day 0 時到 23 時之間有這段的時間（起點～最後一個 ≤limit 的預報點）。
+    有蓋到 day 的段優先；沒有就回最早一段（句子和 cold_duration 相同）。
+    """
+    from datetime import date, datetime, timedelta
     if not isinstance(sec, dict) or not sec.get("data"):
-        return None
+        return None, False
     if sec.get("stale"):
         try:
             if now - datetime.fromisoformat(sec["fetched"]) > timedelta(hours=DUR_STALE):
-                return None
+                return None, False
         except (KeyError, TypeError, ValueError):
-            return None
+            return None, False
     elif not sec.get("ok"):
-        return None
+        return None, False
     hour = now.replace(minute=0, second=0, microsecond=0)
     merged = dict(_temp_points(sec.get("earlier")))
     merged.update(_temp_points(sec["data"].get("溫度")))
@@ -174,6 +183,7 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
     def md(t):
         return f"{t.month}月{t.day}日 {t.hour} 時"   # 不用 M/D：「1/1 6 時」易看成 1/16
 
+    first = None                               # 最早一段的句子
     start = last = None
     head_unknown = False                       # 起點就是手上第一筆：實際可能更早開始
     for i, (t, v) in enumerate(pts + [(None, None)]):   # 尾端哨兵，收掉最後一段
@@ -188,21 +198,26 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
                 open_end = "" if warmed else f"（預報只看到 {md(last)}）"
                 least = "" if warmed else "至少"
                 if start >= hour:
-                    return f"竹東自 {md(start)}起連續{least}約 {total} 小時在 {limit}° 以下{open_end}"
-                done = round((hour - start).total_seconds() / 3600)
-                if head_unknown:                # 起點早於手上資料：不能把手上第一筆說成起點
-                    least = "至少"
-                    head = f"竹東最晚自 {md(start)}起已至少約 {done} 小時在 {limit}° 以下"
+                    text = f"竹東自 {md(start)}起連續{least}約 {total} 小時在 {limit}° 以下{open_end}"
                 else:
-                    head = f"竹東自 {md(start)}起已約 {done} 小時在 {limit}° 以下"
-                if warmed:
-                    return f"{head}、預計到 {md(last)}、整段{least}約 {total} 小時"
-                return f"{head}、整段{least}約 {total} 小時{open_end}"
+                    done = round((hour - start).total_seconds() / 3600)
+                    if head_unknown:                # 起點早於手上資料：不能把手上第一筆說成起點
+                        least = "至少"
+                        head = f"竹東最晚自 {md(start)}起已至少約 {done} 小時在 {limit}° 以下"
+                    else:
+                        head = f"竹東自 {md(start)}起已約 {done} 小時在 {limit}° 以下"
+                    if warmed:
+                        text = f"{head}、預計到 {md(last)}、整段{least}約 {total} 小時"
+                    else:
+                        text = f"{head}、整段{least}約 {total} 小時{open_end}"
+                if day is not None and start.date() <= date.fromisoformat(day) <= last.date():
+                    return text, True
+                first = first or text
             start = None
         if t is not None and v is not None and v <= limit:
             start = last = t
             head_unknown = i == 0
-    return None
+    return first, False
 
 
 # 輻射冷卻三條件（任務 20261227-01）：清晨 00–06 時整段晴、風速都 ≤2 m/s、露點都 ≤10°C。

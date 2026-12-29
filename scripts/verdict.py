@@ -97,7 +97,9 @@ def judge(card):
     used = set()
 
     heavy = level in ("寒流", "強烈大陸冷氣團")
-    if heavy or lasting:
+    # 持續段沒蓋到明天（例如後天才開始）就不當主標，只進依據行（瓜瓜 12/30 07:45 裁決）
+    held = bool(lasting) and card.get("lasting_covers", True)
+    if heavy or held:
         state, head = 4, level if heavy else "低溫持續"
         used.add("cold" if heavy else "lasting")
         if wet:
@@ -147,7 +149,7 @@ def judge(card):
         state = 8
     if alert:
         state = 4
-        if not (heavy or lasting):
+        if not (heavy or held):
             head = "低溫特報生效中" + ("，全天易雨" if all_day(pops) else "")
             used.discard("cold")
 

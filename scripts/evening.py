@@ -200,8 +200,8 @@ def compose(fc, now, key, get, felt_doc=None, card=None):
     cold = cold_line(morning.taipei_lows_from(fc), day, card)
     if cold:
         lines.append(cold)
-    lasting = insights.cold_duration(fc.get("hourly"), now)
-    card["lasting"] = lasting
+    lasting, covers = insights.cold_run(fc.get("hourly"), now, day)
+    card["lasting"], card["lasting_covers"] = lasting, covers   # 沒蓋到明天就不搶主標
     if lasting:
         lines.append(f"低溫持續：{lasting}")
     cooling = insights.radiative_cooling(fc.get("hourly"), day, now)
