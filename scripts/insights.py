@@ -190,13 +190,14 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
                 if start >= hour:
                     return f"竹東自 {md(start)}起連續{least}約 {total} 小時在 {limit}° 以下{open_end}"
                 done = round((hour - start).total_seconds() / 3600)
-                done_least = "至少" if head_unknown else ""
-                if head_unknown:
+                if head_unknown:                # 起點早於手上資料：不能把手上第一筆說成起點
                     least = "至少"
-                head = f"竹東已連續{done_least}約 {done} 小時在 {limit}° 以下"
+                    head = f"竹東最晚自 {md(start)}起已至少約 {done} 小時在 {limit}° 以下"
+                else:
+                    head = f"竹東自 {md(start)}起已約 {done} 小時在 {limit}° 以下"
                 if warmed:
-                    return f"{head}，預計到 {md(last)}、整段{least}約 {total} 小時"
-                return f"{head}，整段{least}約 {total} 小時{open_end}"
+                    return f"{head}、預計到 {md(last)}、整段{least}約 {total} 小時"
+                return f"{head}、整段{least}約 {total} 小時{open_end}"
             start = None
         if t is not None and v is not None and v <= limit:
             start = last = t
@@ -339,7 +340,7 @@ def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today
     pop, slot = peak if peak else (0, "")
     phrase = region_phrase(home)
     if pop >= 60:
-        parts.append(f"{slot}{scope}降雨機率最高 {pop}%，出門記得帶傘")
+        parts.append(f"{slot}{scope}降雨機率最高 {pop}%")
     elif pop >= 40:
         parts.append(f"{scope}{slot}有短暫雨機會（{pop}%），{phrase}")
     else:
@@ -442,61 +443,151 @@ def outlook_trigger(days):
     return bool(reasons), reasons
 
 
+WARN_LOW = 13          # 提前預警的低溫門檻（°C，含）
+
+
 def early_warning(days, today=None, county_pops=None, taipei=None):
     """提前 2-3 天預警文字；無明顯事件回 None。
 
-    事件：未來 1-3 天低溫 <=15°、單日高溫降 >=4°、降雨機率 >=60%
+    事件：未來 1-3 天低溫 <=13°（20261229-01 由 15° 改）、單日高溫降 >=4°、降雨機率 >=60%
     且較今日上升 >=30 個百分點。回傳含事件日期的 dict 供去重。
 
     措辭分級（修正包3，2026-12-15 實測教訓）：提醒只提實際觸發的
-    原因——只有低溫就只提保暖，降雨機率達門檻才提降雨/帶傘，
+    原因——只有低溫就只提保暖，降雨只講機率事實、不寫叫人準備雨具的話（20261229-01），
     降溫提降幅。舊版固定寫「留意保暖與降雨」，12/16 降雨機率
     僅 0%/20% 也提降雨，屬過度警示、傷信任。
     """
     if len(days) < 2:
         return None
     # 修正包6：鄉鎮一週降雨機率只涵蓋約 3 天、之後為 None（如 12/20），
-    # 缺值時回退縣市（竹苗）降雨機率 county_pops={date: pop}，不漏帶傘提醒。
+    # 缺值時回退縣市（竹苗）降雨機率 county_pops={date: pop}，不漏降雨提醒。
     county_pops = county_pops or {}
     def pop_of(d):
         return d.get("pop") if d.get("pop") is not None else county_pops.get(d.get("date"))
     base_pop = pop_of(days[0]) or 0
     hits = []
     for prev, cur in zip(days, days[1:4]):
-        tags, advice = [], []
-        if cur.get("lo") is not None and cur["lo"] <= 15:
+        tags, advice, marks = [], [], {}
+        if cur.get("lo") is not None and cur["lo"] <= WARN_LOW:
             tags.append(f"低溫約 {round(cur['lo'])}°")
             advice.append("注意保暖")
+            marks["lo"] = round(cur["lo"])
         drop = high_drop(prev, cur)
         if drop is not None and drop >= DROP_MIN:
             tags.append(f"高溫降約 {drop}°")
             if "注意保暖" not in advice:
                 advice.append("留意降溫、適時添衣")
+            marks["drop"] = drop
         tc = cold_clause(taipei, cur.get("date"))      # 冷空氣等級只看台北預報低溫；沒資料就不寫等級
         if tc:
             tags.append(tc)
             if "注意保暖" not in advice:
                 advice.insert(0, "注意保暖")
+            marks["cold"] = COLD_RANK[cold_level((taipei or {}).get(cur.get("date")))]
         cpop = pop_of(cur)
         if cpop is not None and cpop >= 60 and cpop - base_pop >= 30:
             tags.append(f"降雨機率升至 {round(cpop)}%")
-            advice.append("出門記得帶傘")
+            marks["rain"] = round(cpop)
         if tags:
-            hits.append((cur["date"], tags, advice))
+            hits.append((cur["date"], tags, advice, marks))
     if not hits:
         return None
     # 修正包5（2026-12-16 Liu 拍板）：窗口內所有達門檻事件多筆並列，
     # 不再只取最早一筆——舊版 12/17 低溫遮住 12/19 降雨機率 80%。
     # 同一天的低溫/降溫/降雨已在上面合併成一筆，不重複列。
     items = []
-    for date, tags, advice in hits:
+    for date, tags, advice, marks in hits:
         label = f"{int(date[5:7])}/{int(date[8:10])}"
-        items.append({"date": date,
-                      "text": f"{label} 竹東一帶將有明顯變化（{'、'.join(tags)}），"
-                              f"請{'，'.join(advice)}。"})
+        items.append({"date": date, "marks": marks,
+                      "text": f"{label} 竹東一帶將有明顯變化（{'、'.join(tags)}）"
+                              + (f"，請{'，'.join(advice)}" if advice else "") + "。"})
     lines = "\n".join("・" + it["text"] for it in items)
     return {"date": items[0]["date"], "items": items,
             "text": f"天氣提前預警：\n{lines}\n資料：中央氣象署一週預報。"}
+
+
+# ---- 提前預警去重（瓜瓜 2026-12-29 09:11 裁決第 4 點）----
+# 去重鍵與文案無關：每筆預警記成「目標日期 × 種類 → 嚴重程度」。
+# 種類：lo 竹東低溫°、drop 高溫降幅°、cold 台北冷空氣等級（1 大陸冷氣團、2 強烈、3 寒流）、rain 降雨機率%。
+# 同一天同一種類已推過，只有「升級」才再推；新種類或新日期一定推。
+COLD_RANK = {"大陸冷氣團": 1, "強烈大陸冷氣團": 2, "寒流": 3}
+WARN_UPGRADE = {"lo": 2, "drop": 3, "cold": 1, "rain": 20}   # 升級門檻（施工者自訂，待瓜瓜裁決）
+_LOWER_IS_WORSE = {"lo"}
+
+
+def warn_marks_from_text(text, today):
+    """舊版只記全文的已推紀錄 → (日期, marks)。讀不出日期回 (None, {})。
+    年份：用今天推，相差超過半年就算前後一年（跨年 1/1 這類）。"""
+    import re
+    from datetime import date as _d
+    m = re.search(r"(\d{1,2})/(\d{1,2}) 竹東一帶", text or "")
+    if not m:
+        return None, {}
+    mon, day = int(m.group(1)), int(m.group(2))
+    try:
+        cand = _d(today.year, mon, day)
+    except ValueError:
+        return None, {}
+    if (cand - today).days > 182:
+        cand = cand.replace(year=cand.year - 1)
+    elif (today - cand).days > 182:
+        cand = cand.replace(year=cand.year + 1)
+    marks = {}
+    for key, pat in (("lo", r"低溫約 (-?\d+)°"), ("drop", r"高溫降約 (\d+)°"),
+                     ("rain", r"降雨機率升至 (\d+)%")):
+        g = re.search(pat, text)
+        if g:
+            marks[key] = int(g.group(1))
+    g = re.search(r"預報達(寒流|強烈大陸冷氣團|大陸冷氣團)", text)
+    if g:
+        marks["cold"] = COLD_RANK[g.group(1)]
+    return cand.isoformat(), marks
+
+
+def warn_item_marks(item, today):
+    """一筆預警的 (日期, marks)；新版直接用 item["marks"]，舊 state 沒有就從文字讀。"""
+    if isinstance(item.get("marks"), dict) and item.get("date"):
+        return item["date"], dict(item["marks"])
+    date, marks = warn_marks_from_text(item.get("text"), today)
+    return item.get("date") or date, marks
+
+
+def warn_is_fresh(date, marks, sent):
+    """sent={日期: {種類: 已推過最嚴重的值}}。有新種類或任一種類升級回 True。"""
+    old = (sent or {}).get(date) or {}
+    for k, v in marks.items():
+        if k not in old:
+            return True
+        step = WARN_UPGRADE.get(k, 1)
+        if (old[k] - v if k in _LOWER_IS_WORSE else v - old[k]) >= step:
+            return True
+    return False
+
+
+def warn_merge(sent, date, marks):
+    """把剛推的 marks 併進 sent（同種類留較嚴重的值），回新 dict。"""
+    out = {d: dict(m) for d, m in (sent or {}).items()}
+    cur = out.setdefault(date, {})
+    for k, v in marks.items():
+        if k not in cur:
+            cur[k] = v
+        else:
+            cur[k] = min(cur[k], v) if k in _LOWER_IS_WORSE else max(cur[k], v)
+    return out
+
+
+def warn_sent_marks(state, today):
+    """state 裡的已推紀錄（新版 warning_sent_marks＋舊版全文 warning_sent_items）合成一份，
+    並丟掉今天以前的日期（預警只看未來，不讓紀錄一直長）。"""
+    sent = {}
+    for text in state.get("warning_sent_items") or []:
+        date, marks = warn_marks_from_text(text, today)
+        if date:
+            sent = warn_merge(sent, date, marks)
+    for date, marks in (state.get("warning_sent_marks") or {}).items():
+        sent = warn_merge(sent, date, marks)
+    keep = today.isoformat()
+    return {d: m for d, m in sent.items() if d >= keep}
 
 
 def _font(size, weight="Regular"):
@@ -542,7 +633,7 @@ def _fit_font(d, text, size, max_w, weight="Bold"):
 
 
 def render_distribution(path, periods, stamp):
-    """溫度/天氣分布圖（A2 直式大字版）：四時段 × 五區，格子加高，
+    """溫度/天氣分布圖（A2 直式大字版）：四時段 × 六區，格子加高，
     氣溫底下的天氣字放大粗體（40pt，約溫度 58pt 的 70%）。
     periods: [(時段名, [ {name, temp, wx}, ...五區 ]), ...]
     失敗（缺 Pillow/字型/資料）回 False，不丟例外、不擋部署。
@@ -563,8 +654,8 @@ def render_distribution(path, periods, stamp):
         for label, rows in periods:
             d.text((32, y + 24), label, font=_font(38, "Bold"), fill=INK, anchor="lm")
             y += label_h
-            bw = (W - 64 - 4 * 12) // 5
-            for i, r in enumerate(rows[:5]):
+            bw = (W - 64 - (len(rows) - 1) * 12) // len(rows)
+            for i, r in enumerate(rows):
                 x = 32 + i * (bw + 12)
                 # 竹、苗是 Liu 所在區，底色加深標重點（A2 預覽）
                 fill = "#B9D4F2" if r["name"] == "竹、苗" else _temp_color(r.get("temp"))
@@ -601,7 +692,7 @@ def _outlook_region_lines(region_days, date):
             pop = "雨 –" if day.get("pop") is None else f"雨{round(day['pop'])}%"
             parts.append(f"{short}{round(day['lo'])}-{round(day['hi'])}° {pop}")
     if all(p.endswith("無資料") for p in parts):
-        return ["五區：預報未涵蓋（無資料）"]
+        return ["各區：預報未涵蓋（無資料）"]
     return ["・".join(parts[i:i + 2]) for i in range(0, len(parts), 2)]
 
 

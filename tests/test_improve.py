@@ -61,8 +61,8 @@ class TestOutlookWarning(unittest.TestCase):
     DAYS = [
         {"date": "2026-12-17", "lo": 16, "hi": 25, "pop": 20, "rh": 70, "wx": ["多雲"]},
         {"date": "2026-12-18", "lo": 16, "hi": 24, "pop": 40, "rh": 80, "wx": ["短暫雨"]},
-        {"date": "2026-12-19", "lo": 14, "hi": 19, "pop": 80, "rh": 90, "wx": ["雨"]},
-        {"date": "2026-12-20", "lo": 14, "hi": 18, "pop": 70, "rh": 90, "wx": ["雨"]},
+        {"date": "2026-12-19", "lo": 13, "hi": 19, "pop": 80, "rh": 90, "wx": ["雨"]},
+        {"date": "2026-12-20", "lo": 13, "hi": 18, "pop": 70, "rh": 90, "wx": ["雨"]},
     ]
 
     def test_trigger(self):
@@ -80,7 +80,7 @@ class TestOutlookWarning(unittest.TestCase):
         warn = insights.early_warning(self.DAYS)
         self.assertIsNotNone(warn)
         self.assertIn("12/19", warn["text"])
-        self.assertIn("14", warn["text"])
+        self.assertIn("13°", warn["text"])
 
     def test_daily_series(self):
         weekly = {"最低溫度": [{"t": "2026-12-19T06:00:00+08:00", "MinTemperature": "14"}],
@@ -118,7 +118,7 @@ class TestRenderGuards(unittest.TestCase):
         except Exception:
             self.skipTest("缺 Noto Sans CJK 字型，畫圖測試跳過")
         periods = [("清晨", [{"name": n, "temp": 18, "wx": "陰"} for n in
-                              ("北、桃", "竹、苗", "中～屏", "基、宜", "花、東")])]
+                              ("北、桃", "竹、苗", "中～嘉", "南高屏", "基、宜", "花、東")])]
         region_days = [("竹、苗", [{"date": "2026-12-19", "lo": 14, "hi": 19, "pop": 80}])]
         with tempfile.TemporaryDirectory() as td:
             self.assertTrue(insights.render_distribution(os.path.join(td, "d.jpg"), periods, "12/14 05:42 產圖"))

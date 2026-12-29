@@ -12,11 +12,11 @@ RED, ORANGE, YELLOW, GRAY = "#C62828", "#B45309", "#8A6D00", "#55627D"
 
 def lasting_lines(s):
     """低溫持續句拆行。已開始且看得到回溫的常見句型照預覽寫法；其他句型原文拆行，「至少」等但書不漏。"""
-    m = re.fullmatch(r"竹東已連續約 (\d+) 小時在 (\d+°) 以下，預計到 (.+?)、整段約 (\d+) 小時", s or "")
+    m = re.fullmatch(r"竹東自 (.+?)起已約 (\d+) 小時在 (\d+°) 以下、預計到 (.+?)、整段約 (\d+) 小時", s or "")
     if m:
-        hours, limit, until, total = m.groups()
-        return [f"竹東 {limit} 以下已約 {hours} 小時", f"預計到 {until}，整段約 {total} 小時"]
-    return [p for p in (s or "").replace("（", "，（", 1).split("，") if p]
+        start, hours, limit, until, total = m.groups()
+        return [f"竹東 {limit} 以下自 {start}起已約 {hours} 小時", f"預計到 {until}，整段約 {total} 小時"]
+    return [p for p in re.split("[，、]", (s or "").replace("（", "，（", 1)) if p]
 
 
 def draw(d, stamp):
@@ -109,7 +109,7 @@ def draw(d, stamp):
         text(x + half / 2, y + 74, temp, 70, BLUE, anchor="ma", width=half - 24)
 
     y += 196
-    text(M + 8, y, "五區　明天 6 時後・區內最低到最高", 36, SUB)
+    text(M + 8, y, "六區　明天 6 時後・區內最低到最高", 36, SUB)
     text(W - M - 8, y, "雨＝最高機率", 30, SUB, False, "ra")
     y += 56
     regions = d["regions"]

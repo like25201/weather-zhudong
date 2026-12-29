@@ -15,28 +15,30 @@ def day(date, lo, hi, pop):
 
 class TestMultiWarning(unittest.TestCase):
     def test_1216_scenario_lists_both(self):
-        # 2026-12-16 實測情境：12/17 低溫15°、12/19 降雨機率80% 同時達門檻，
+        # 2026-12-16 實測情境：12/17 低溫13°、12/19 降雨機率80% 同時達門檻，
         # 舊版只顯示最早一筆遮住降雨；多筆並列兩筆都要在。
-        days = [day("2026-12-16", 15, 25, 10), day("2026-12-17", 15, 24, 20),
+        days = [day("2026-12-16", 15, 25, 10), day("2026-12-17", 13, 24, 20),
                 day("2026-12-18", 16, 24, 40), day("2026-12-19", 16, 22, 80)]
         warn = insights.early_warning(days)
         self.assertIsNotNone(warn)
         self.assertEqual([it["date"] for it in warn["items"]],
                          ["2026-12-17", "2026-12-19"])
         self.assertIn("12/17", warn["text"])
-        self.assertIn("低溫約 15°", warn["text"])
+        self.assertIn("低溫約 13°", warn["text"])
         self.assertIn("12/19", warn["text"])
         self.assertIn("降雨機率升至 80%", warn["text"])
         self.assertIn("保暖", warn["text"])
-        self.assertIn("帶傘", warn["text"])
+        self.assertNotIn("帶傘", warn["text"])
+        self.assertIn("降雨機率升至", warn["text"])
 
     def test_same_day_merged_one_item(self):
         # 同一天低溫＋降雨合併一筆，不重複列
-        days = [day("2026-12-17", 16, 24, 20), day("2026-12-18", 14, 19, 80)]
+        days = [day("2026-12-17", 16, 24, 20), day("2026-12-18", 13, 19, 80)]
         warn = insights.early_warning(days)
         self.assertEqual(len(warn["items"]), 1)
         self.assertIn("保暖", warn["items"][0]["text"])
-        self.assertIn("帶傘", warn["items"][0]["text"])
+        self.assertNotIn("帶傘", warn["items"][0]["text"])
+        self.assertIn("降雨機率升至", warn["items"][0]["text"])
 
     def test_outside_window_not_listed(self):
         # 第4天（12/20 低溫12°）窗口外不列

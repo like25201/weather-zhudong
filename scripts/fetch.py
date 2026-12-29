@@ -506,7 +506,7 @@ def town_insights(weekly, hourly=None, taipei_weekly=None):
         tomorrow = [{"name": "竹、苗", "lo": round(days[1]["lo"] or 0), "hi": round(days[1]["hi"]),
                      "pops": [], "wx": days[1]["wx"]}]
     # 鄉鎮一週降雨機率缺值日（如 12/20）先以鄉鎮 3 日逐 3 小時機率回退；
-    # 早報推播另以縣市（竹苗）機率回退（morning.build），兩處都不漏帶傘。
+    # 早報推播另以縣市（竹苗）機率回退（morning.build），兩處都不漏降雨提醒。
     fallback = {}
     for r in (hourly or {}).get("3小時降雨機率", []):
         v = insights._num(r.get("ProbabilityOfPrecipitation"))

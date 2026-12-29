@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""天氣早報：五區彙整、產圖、LINE 推圖。
+"""天氣早報：六區彙整、產圖、LINE 推圖。
 用法: morning.py need|build <輸出目錄> <狀態目錄>   或   morning.py push <狀態目錄>
 環境變數 MORNING_MODE: auto（排程）/ preview（只產圖）/ send（立刻產圖並傳送）"""
 import hashlib
@@ -18,7 +18,8 @@ BASELINE_END = clock(12, 0)   # 中午前產的才能當「今天高低溫」基
 
 REGIONS = [("北、桃", ["臺北市", "新北市", "桃園市"]),
            ("竹、苗", ["新竹市", "新竹縣", "苗栗縣"]),          # 竹東在這一格
-           ("中～屏", ["臺中市", "彰化縣", "南投縣", "雲林縣", "嘉義市", "嘉義縣", "臺南市", "高雄市", "屏東縣"]),
+           ("中～嘉", ["臺中市", "彰化縣", "南投縣", "雲林縣", "嘉義市", "嘉義縣"]),
+           ("南高屏", ["臺南市", "高雄市", "屏東縣"]),        # 2026-12-29 任務卡 20261229-01：屏東高溫不再拉歪中部
            ("基、宜", ["基隆市", "宜蘭縣"]),
            ("花、東", ["花蓮縣", "臺東縣"])]
 PERIODS = [(6, 12), (12, 18), (18, 24)]
@@ -86,7 +87,7 @@ def mean(vals):
 
 
 def span(lows, highs):
-    """區內縣市的 (最低溫最小值, 最高溫最大值)，四捨五入；沒資料回 None。五區早晚報與網站圖共用（任務 20261227-01）。"""
+    """區內縣市的 (最低溫最小值, 最高溫最大值)，四捨五入；沒資料回 None。各區早晚報與網站圖共用（任務 20261227-01）。"""
     lows, highs = [v for v in lows if v is not None], [v for v in highs if v is not None]
     return (round(min(lows)) if lows else None, round(max(highs)) if highs else None)
 
@@ -108,15 +109,14 @@ def span_log(summaries):
 
 def regions(summaries):
     """summaries: {縣市: county_summary}。溫度＝區內最低到最高（不平均，低溫不被吃掉）；
-    降雨機率與濕度＝各縣市平均；缺資料回 None，不補值。"""
+    降雨機率＝區內各縣市最高（任務 20261229-01，圖上標「區內最高」）；濕度＝各縣市平均；缺資料回 None，不補值。"""
     out = []
     for name, counties in REGIONS:
         got = [summaries[c] for c in counties if c in summaries]
         lo, hi = span([g[0] for g in got], [g[1] for g in got])
         pops = []
         for i in range(3):
-            p = mean(g[2][i] for g in got)
-            pops.append(None if p is None else int(p / 10 + 0.5) * 10)
+            pops.append(max((g[2][i] for g in got if g[2][i] is not None), default=None))
         rh = mean(g[4] for g in got if len(g) > 4)
         out.append({"name": name, "lo": lo, "hi": hi,
                     "pops": pops, "wx": [w for g in got for w in g[3]], "rh": rh,
@@ -144,8 +144,24 @@ def rain_slots(r):
     return sum("雨" in w for w in wx), len(wx)
 
 
+MERGED = ("中～嘉", "南高屏")   # 原「中～屏」拆成的兩格，沿用同一條濕冷判定
+DRY_POP = 20                    # 區內最高降雨機率 ≤ 此值就不寫濕冷（任務 20261229-01：雨 10% 仍寫濕冷）
+
+
+def not_wet_word(r, damp):
+    """不寫濕冷時的替代詞。"""
+    hi = r["hi"]
+    lo = hi if r.get("lo") is None else r["lo"]
+    if lo > 14 and hi > 18:
+        return "稍涼"
+    if lo <= 12 and hi - lo >= 5:
+        return "夜晨寒冷"
+    wet, _ = rain_slots(r)
+    return "偏冷" if damp or wet else "乾冷"
+
+
 def central_south_word(r, base):
-    """中～屏專用（2026-12-25 任務卡 20261225-01）：九個縣市併成一格，山區一處有雨或清晨濕度高
+    """合併縣市多的格子專用（2026-12-25 任務卡 20261225-01）：山區一處有雨或清晨濕度高
     就整格寫濕冷並不成立。濕度 ≥80% 且過半時段有雨才寫濕冷；降雨機率不單獨成立濕冷。"""
     if base != "濕冷":
         return base
@@ -153,26 +169,23 @@ def central_south_word(r, base):
     damp = r.get("rh") is not None and r["rh"] >= 80
     if damp and total and wet * 2 > total:
         return base
-    hi = r["hi"]
-    lo = hi if r.get("lo") is None else r["lo"]
-    if lo > 14 and hi > 18:
-        return "稍涼"
-    if lo <= 12 and hi - lo >= 5:
-        return "夜晨寒冷"
-    return "偏冷" if damp or wet else "乾冷"
+    return not_wet_word(r, damp)
 
 
 def phrase(r):
-    """五區格子的體感詞（只用在五區；結論行與預警仍用 insights.region_phrase）。
-    有雨、低溫端 ≤14°（冷詞不被溫差詞蓋掉）或 ≥22° 沿用原詞；高低差 ≥7° 寫「溫差稍大」；
-    清晨 17–19°、白天 22–28°、濕度 <80% 寫「涼爽舒適」。"""
+    """各區格子的體感詞（只用在分區格；結論行與預警仍用 insights.region_phrase）。
+    最高降雨機率 ≤20% 不寫濕冷（濕度高不單獨成立）；有雨、低溫端 ≤14°（冷詞不被溫差詞蓋掉）
+    或 ≥22° 沿用原詞；高低差 ≥7° 寫「溫差稍大」；清晨 17–19°、白天 22–28°、濕度 <80% 寫「涼爽舒適」。"""
     base = insights.region_phrase(r)
-    if r.get("name") == "中～屏":
+    if r.get("name") in MERGED:
         base = central_south_word(r, base)
     lo, hi, rh = r.get("lo"), r.get("hi"), r.get("rh")
     if lo is None or hi is None:
         return base
-    peak = max((p for p in r.get("pops", []) if p is not None), default=0)
+    known = [p for p in r.get("pops", []) if p is not None]
+    peak = max(known, default=0)
+    if base == "濕冷" and known and peak <= DRY_POP:
+        base = not_wet_word(r, rh is not None and rh >= 80)
     if peak >= 40 or "雨" in " ".join(r.get("wx", [])) or lo <= 14 or lo >= 22:
         return base
     if hi - lo >= 7:
@@ -180,6 +193,67 @@ def phrase(r):
     if 17 <= lo <= 19 and 22 <= hi <= 28 and rh is not None and rh < 80:
         return "涼爽舒適"
     return base
+
+
+def temp_trend(prev, today):
+    """昨今竹苗 (低, 高) → (詞, 依據)；缺值回 (None, None)。低溫回升也算回溫，不只看高溫。"""
+    if not prev or not today or None in (*prev, *today):
+        return None, None
+    lo, hi = today[0] - prev[0], today[1] - prev[1]
+    say = lambda name, d: f"{name}較昨{'升' if d > 0 else '降'}{abs(d):g}°"
+    if lo >= 2 and hi <= -2:
+        return "清晨回溫、白天轉涼", f"{say('低溫', lo)}、{say('高溫', hi)}"
+    if lo <= -2 and hi >= 2:
+        return "日夜溫差變大", f"{say('低溫', lo)}、{say('高溫', hi)}"
+    if max(lo, hi) >= 2:
+        return "氣溫回升", say("低溫", lo) if lo >= hi else say("高溫", hi)
+    if min(lo, hi) <= -2:
+        return "氣溫下降", say("低溫", lo) if lo <= hi else say("高溫", hi)
+    return "氣溫變化小", "高低溫和昨天差不到2°"
+
+
+def overview_lines(hourly, day, prev, today):
+    """早報概況判讀（任務 20261229-01）：回 [判讀句, 依據句]，只用管線真實欄位（昨今竹苗高低溫、
+    竹東逐時的氣溫／降雨機率／濕度），不講地面天氣系統。能講的事實不到兩項就回 []。"""
+    sec = hourly or {}
+    if not sec.get("ok") or sec.get("stale"):
+        return []
+
+    def vals(element, key):
+        out = []
+        for row in (sec.get("data") or {}).get(element, []):
+            t, v = row.get("t") or "", insights._num(row.get(key))
+            if t.startswith(day) and v is not None and int(t[11:13]) >= 6:
+                out.append((int(t[11:13]), v))
+        return out
+
+    temps = [v for _, v in vals("溫度", "Temperature")]
+    pops = vals("3小時降雨機率", "ProbabilityOfPrecipitation")
+    rhs = [v for _, v in vals("相對濕度", "RelativeHumidity")]
+    trend, change = temp_trend(prev, today)
+    peak = max((v for _, v in pops), default=None)
+    rh = round(sum(rhs) / len(rhs)) if rhs else None
+    all_day = len(pops) >= 5 and all(v >= 50 for _, v in pops)      # 3 小時一格、6–24 時至少 5 格
+
+    parts, proof = [], []
+    if trend:
+        parts.append(trend)
+        proof.append(change)
+    if rh is not None and rh >= 80:
+        parts.append(("但" if trend == "氣溫回升" else "") + "水氣多")
+    if temps and peak is not None:
+        cool = max(temps) <= 22 or min(temps) <= 14
+        if peak >= 50:
+            parts.append(("全天濕冷" if all_day else "有雨時濕冷") if cool else "留意降雨")
+        elif cool:
+            parts.append("偏涼")
+    if len(parts) < 2:
+        return []
+    if peak is not None:
+        proof.append(f"雨{peak:g}%")
+    if rh is not None:
+        proof.append(f"濕度{rh}%")
+    return ["竹東" + "，".join(parts), "依據：" + "、".join(proof)]
 
 def font(size, weight="Regular"):
     from PIL import ImageFont
@@ -189,10 +263,11 @@ def font(size, weight="Regular"):
 INK2, GRAY, HEAD, PANEL, PILL, RED, BAR, OUT = "#45494D", "#6E767B", "#626C72", "#EFEFF1", "#6B777E", "#D8674F", "#3B8FD0", "#4A5273"
 # 原圖裁切範圍（比例）；長寬比不符預期就整張放，避免來源改版後裁錯
 UP = 130                                 # 上半部加高，讓雨量圖放大、左欄示意圖佔滿整欄
-BAR_STEP, BAR_HALF = 46, 21            # 長條中心間距／半寬：條寬 42、間隙 4，三條成一組
+BAR_STEP, BAR_HALF = 44, 20            # 長條中心間距／半寬：條寬 40、間隙 4，三條成一組（六欄每欄 180px）
 JUDGE_PT, JUDGE_LINE = 24, 30            # 判讀字級／行高（≥ 分布圖柱上數字 24pt）
-JUDGE_MAX = 2                            # 判讀最多兩行、一行一句（瓜瓜 2026-12-24）
-GROUP_HALF = BAR_STEP + BAR_HALF + 6    # 一組的半寬（含刻度線／底線兩端）= 73
+JUDGE_MAX = 3                            # 判讀最多三行、一行一句（20261229-01 加概況判讀＋依據兩行）
+LIGHT_MM, LONG_POP = 15, 60              # 估計最大雨量 <15mm 且竹苗三時段都 ≥60% →「雨量不大、但下得久」
+GROUP_HALF = BAR_STEP + BAR_HALF + 6    # 一組的半寬（含刻度線／底線兩端）= 70
 SW = 680                                 # 左側（地面圖）寬度
 SURF_K = SW / 744                        # 相對舊版 744 寬的縮放
 SURF_H = round(610 * SURF_K)             # 地面圖高度（維持原長寬比）
@@ -516,6 +591,20 @@ def fit_headline(d, text, max_width=1000):
     return 20, wrap(d, text, font(20, "Bold"), max_width, 99)
 
 
+def rain_title(regs, summary):
+    """雨量圖標題區（圖色估計）：主要降雨區＋最大累積毫米；毫米低但竹苗整天機率高時加一句。
+    回 [(文字, 顏色)]；沒有估計值回 []。"""
+    where = re.search(r"主要降雨區：([^）]+)", summary or "")
+    mm = re.search(r"最大約 ([0-9.]+)mm", summary or "")
+    if not where:
+        return []
+    out = [(f"主要降雨區：{where.group(1)}" + (f"・最大約{mm.group(1)}mm" if mm else ""), "#1747A6")]
+    home = next((r for r in regs if r["name"] == "竹、苗"), None)
+    if mm and float(mm.group(1)) < LIGHT_MM and home and all((p or 0) >= LONG_POP for p in home["pops"]):
+        out.append(("雨量不大、但下得久（竹苗）", "#B23B2E"))
+    return out
+
+
 def peak_label(h, base):
     """「最高」標籤位置（修正包3）：機率接近 100% 時長條頂端逼近上方
     天氣圖示，標籤再放長條上方會壓到雨線圖示；改放進長條內側頂端、
@@ -552,7 +641,7 @@ def draw_judgement(img, d, sentences):
     y0 = 84 + scene.H - h
     layer = Image.new("RGB", (SW, h), "#FFFFFF")
     img.paste(layer, (0, y0), Image.new("L", (SW, h), 225))
-    d.text((16, y0 + 15), "規則判讀，非人工（依測站氣壓風向＋竹東預報）", font=font(19, "Bold"), fill="#B23B2E", anchor="lm")
+    d.text((16, y0 + 15), "規則判讀，非人工（依竹東預報、昨日預報與測站）", font=font(19, "Bold"), fill="#B23B2E", anchor="lm")
     for i, ln in enumerate(lines):
         d.text((16, y0 + 28 + JUDGE_LINE // 2 + JUDGE_LINE * i), ln, font=f, fill="#222831", anchor="lm")
 
@@ -587,25 +676,30 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
         except Exception as e:              # 判讀面板出錯不能讓整張早報失敗
             print("判讀面板略過", type(e).__name__)
     pill(d, 14, 98, "天氣示意")
-    box = (SW + 4, 168, 1076, 690 + UP)
+    title = rain_title(regs, rain_summary) if rainmap else []
+    top = 168 + 32 * len(title)          # 標題區佔幾行，雨量圖就往下讓幾行，不蓋到圖資
+    box = (SW + 4, top, 1076, 690 + UP)
     if rainmap:
         fit(img, rainmap, box, RAIN_RATIO, RAIN_CROP, None, clean_rain)
     else:
         d.text(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), "暫無圖資", font=font(30), fill=GRAY, anchor="mm")
     pill(d, SW + 24, 98, "今日累積雨量")
     if rainmap:
-        m = re.search(r"主要降雨區：([^）]+)", rain_summary or "")
-        if m:      # 標明雨量圖的主要降雨區（圖色估計）
-            d.text((SW + 24, 164), f"主要降雨區：{m.group(1)}", font=font(24, "Bold"), fill="#1747A6", anchor="lm")
+        for i, (line, color) in enumerate(title):
+            size = 24
+            while size > 20 and d.textlength(line, font=font(size, "Bold")) > 1080 - SW - 20:
+                size -= 1
+            d.text((SW + 12, 180 + 32 * i), line, font=font(size, "Bold"), fill=color, anchor="lm")
         if abs(_ratio(rainmap) - RAIN_RATIO) < 0.06:
             # P1-2：五級圖例（微／少／中／多／強＋mm 範圍），畫在原圖右側已蓋白的空白處；
             # 不改原圖填色。舊的 16 色細色階 legend() 保留作函式備用，不再畫上圖。
-            rain_levels_legend(d, SW + 14, 176)   # 左上角：台灣西側是空白，不壓到東岸與南端
+            rain_levels_legend(d, SW + 14, top + 8)   # 左上角：台灣西側是空白，不壓到東岸與南端
     # 結論行：全寬置中畫在雙圖下方、五區名稱上方；26pt 會碰到 52pt 的區名，用 25pt 以下、y=712+UP。
     for i, hl in enumerate(head_lines):
         d.text((540, 712 + UP + i * 30 - (15 if len(head_lines) == 2 and not (duration or home or radiative) else 0)), hl,
                font=font(head_size, "Bold"), fill="#1747A6", anchor="mm")
-    w = 1080 / 5
+    w = 1080 / len(regs)
+    d.text((1064, 946 + UP + shift), "降雨機率＝區內最高", font=font(20), fill=GRAY, anchor="rm")
     for i, r in enumerate(regs):
         x = int(w * i + w / 2)
         d.text((x, 762 + UP + shift), r["name"], font=font(52), fill=INK2, anchor="mm")
@@ -642,8 +736,8 @@ def render(path, now, regs, note, surface=None, rainmap=None, rain_summary=None,
         d.text((x, 1218 + UP + shift), temp, font=font(42), fill=INK2, anchor="mm")
     d.line([20, 1252 + UP + shift, 1060, 1252 + UP + shift], fill="#B9BEC2", width=2)
     # P1-4：頁腳 20pt → 24pt，超過一行就折成兩行（寬 1040px、最多 3 行）。
-    footer = f"長條為各時段降雨機率（%，非雨量）・溫度為區內最低到最高・資料：中央氣象署・{note}"
-    if home:
+    footer = f"長條為各時段降雨機率（%，非雨量），取區內縣市最高・溫度為區內最低到最高・資料：中央氣象署・{note}"
+    if home and "體感" in home:
         footer += "。體感：Open-Meteo（DWD ICON）模式估算，CC BY 4.0"
     top = 1276 + UP + shift
     for line in wrap(d, footer, font(24), 1040, 3):
@@ -673,6 +767,18 @@ def baseline(state, now, regs):
     if state and state.get("regs_date") == today:
         return {"regs": state["regs"], "regs_date": today}
     return {"regs": [], "regs_date": None}
+
+
+def previous_temps(state, now):
+    """昨天早報存的竹苗 [低, 高]；同一天重做沿用第一次記下的值；沒有就 None，不猜。"""
+    today = now.date().isoformat()
+    if not state:
+        return None
+    if state.get("date") == today:
+        return state.get("prev_temps")
+    if state.get("regs_date") != (now.date() - timedelta(days=1)).isoformat():
+        return None
+    return next(([r.get("lo"), r.get("hi")] for r in state.get("regs") or [] if r.get("name") == "竹、苗"), None)
 
 
 def taipei_lows_from(fc):
@@ -904,6 +1010,16 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
             extra["judgement"] = [x for x in said if not x.startswith("冷高壓偏強")][:JUDGE_MAX]   # Liu 2026-12-24 不要這句
     except Exception as e:
         print("規則判讀略過", type(e).__name__)
+    prev = previous_temps(state, now)
+    try:    # 概況判讀放最前面；寒流且測站判讀已有句子時沿用寒流判讀，不重講
+        today = next(([r["lo"], r["hi"]] for r in regs if r["name"] == "竹、苗"), None)
+        lines = overview_lines((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"),
+                               now.date().isoformat(), prev, today)
+        if lines and not (cold_wave and extra.get("judgement")):
+            print("早報概況判讀", lines)
+            extra["judgement"] = (lines + extra.get("judgement", []))[:JUDGE_MAX]
+    except Exception as e:
+        print("規則判讀略過", type(e).__name__)
     try:
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
@@ -931,7 +1047,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     warning = ins_data.get("warning")
     warning_items = ins_data.get("warning_items") or []
     # 修正包6：鄉鎮一週降雨機率缺值日（如 12/20 pop=None）回退縣市（竹苗）
-    # 降雨機率重算預警，12/20 這類日子也要提帶傘；重算失敗沿用原預警。
+    # 降雨機率重算預警，12/20 這類日子也要提降雨；重算失敗沿用原預警。
     try:
         county_pops = {d["date"]: d["pop"] for d in dict(region_days).get("竹、苗", [])
                        if d.get("pop") is not None}
@@ -957,11 +1073,12 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
             except Exception as e:
                 print("低溫特報表資料讀不到：", source, type(e).__name__)
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
-                      "warn_charts": warn_charts,
+                      "warn_charts": warn_charts, "prev_temps": prev,
                       "headline": extra.get("headline"), "home": extra.get("home"), "radiative": extra.get("radiative"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
                       "warning_sent_items": (state or {}).get("warning_sent_items") or [],
+                      "warning_sent_marks": (state or {}).get("warning_sent_marks") or {},
                       "warning_sent": (state or {}).get("warning_sent"),
                       "warn_image_pending": (state or {}).get("warn_image_pending") if same_day else None,
                       "sent": same_day and state.get("sent", False),
@@ -1072,20 +1189,40 @@ def push(statedir, now, mode, env, sender=push_image):
         return False
     # 提前預警文字（修正包5 多筆並列）：逐筆去重，只推還沒推過的筆，
     # 新增一筆不會把舊筆重推一次。無 items 的舊 state 沿用整則去重。
+    # 去重鍵（12/29 09:11 裁決第 4 點）：目標日期×種類×嚴重程度，與文案無關；
+    # 舊版全文紀錄先讀成同一種鍵，所以文案改了也不重推，升級或新日期才推。
     # 失敗不影響早報已送出狀態。
     items = state.get("warning_items") or []
     if items:
         sent_items = state.get("warning_sent_items") or []
-        fresh = [it for it in items if it.get("text") not in sent_items]
+        sent_marks = insights.warn_sent_marks(state, now.date())
+        fresh = []
+        for it in items:
+            date, marks = insights.warn_item_marks(it, now.date())
+            if not marks:
+                # 讀不出種類（不該發生）：退回全文比對，寧可照舊不漏也不亂擋
+                if it.get("text") not in sent_items:
+                    fresh.append((it, date, marks))
+            elif insights.warn_is_fresh(date, marks, sent_marks):
+                fresh.append((it, date, marks))
+        for it, date, marks in fresh:
+            print(f"提前預警去重：{date} {marks} 要推（新種類、新日期或升級）")
+        if items and not fresh:
+            print(f"提前預警去重：{len(items)} 筆都推過，不重推")
+        fresh_items = [it for it, _, _ in fresh]
         if fresh:
-            warn = ("天氣提前預警：\n" + "\n".join("・" + it["text"] for it in fresh)
+            warn = ("天氣提前預警：\n" + "\n".join("・" + it["text"] for it in fresh_items)
                     + "\n資料：中央氣象署一週預報。")
             if env.get("SITE_URL", "").strip():
                 warn += "\n降雨預報：" + env["SITE_URL"].strip().rstrip("/") + "/#rain"
             try:
                 if notify.send(env, warn, str(uuid.uuid5(uuid.NAMESPACE_URL, "warn/" + warn))):
+                    for _, date, marks in fresh:
+                        if date and marks:
+                            sent_marks = insights.warn_merge(sent_marks, date, marks)
                     state = {**state, "warning_sent_items":
-                             sent_items + [it["text"] for it in fresh]}
+                             sent_items + [it["text"] for it in fresh_items],
+                             "warning_sent_marks": sent_marks}
                     # 預警圖跟著新預警筆一起推，去重同 warning_sent_items
                     site = env.get("SITE_URL", "").strip().rstrip("/")
                     failed = []

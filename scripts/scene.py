@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """早報左上「天氣示意」：本站用站內資料自繪，取代氣象署地面天氣圖原圖。
 
-只畫有資料的元素：五區今日最高降雨機率（縣市預報）、實測東北風箭頭與氣壓（測站觀測）、
+只畫有資料的元素：各區今日最高降雨機率（縣市預報）、實測東北風箭頭與氣壓（測站觀測）、
 迎風面雨線（東北風成立且北桃降雨機率達 30%）、「預報提及鋒面」字牌（預報文字）。
 高低壓中心與鋒面線沒有座標資料，不畫、不猜位置（瓜瓜 2026-12-24 裁決）。"""
 import json, math, os
@@ -9,8 +9,8 @@ import json, math, os
 import synoptic
 
 W, H = 680, 740             # 佔滿左欄（概況行 2026-12-24 拿掉）
-# 判讀面板（最多兩行）蓋在底部 94px；示意圖元素一律畫在這條線以上
-SAFE_BOTTOM = H - 94
+# 判讀面板（最多三行）蓋在底部 124px；示意圖元素一律畫在這條線以上
+SAFE_BOTTOM = H - 124
 SEA, LAND, COAST, INK, SUB = "#DCE7F0", "#F7F4EA", "#8A9BAA", "#142038", "#55627D"
 ARROW, RAIN = "#0F766E", "#1F6FD1"
 # 降雨機率牌底色：(下限, 底, 字)
@@ -22,7 +22,8 @@ KX = math.cos(math.radians(23.7))
 OX, OY = W / 2 - (LON[1] - LON[0]) * KX * SCALE / 2, 10
 # 區名 → (牌左上角, 台灣上的指示點 (經, 緯))
 SPOTS = {"竹、苗": ((24, 180), (120.95, 24.6)),
-         "中～屏": ((24, 320), (120.45, 23.3)),
+         "中～嘉": ((24, 300), (120.55, 23.8)),
+         "南高屏": ((24, 420), (120.45, 22.8)),
          "北、桃": ((492, 170), (121.35, 24.98)),
          "基、宜": ((492, 280), (121.72, 24.7)),
          "花、東": ((492, 408), (121.35, 23.45))}
@@ -113,8 +114,8 @@ def draw(img, origin, f, font):
         drawn.append("pressure")
 
     if f["front"]:
-        d.rounded_rectangle([14, 456, 236, 510], 14, fill="#FFF1EE", outline="#D8553F", width=3)
-        d.text((125, 483), "預報提及鋒面", font=font(28, "Bold"), fill="#B23B2E", anchor="mm")
+        d.rounded_rectangle([14, 530, 236, 584], 14, fill="#FFF1EE", outline="#D8553F", width=3)
+        d.text((125, 557), "預報提及鋒面", font=font(28, "Bold"), fill="#B23B2E", anchor="mm")
         drawn.append("front")
 
     d.text((W - 12, SAFE_BOTTOM - 8), "本站自繪示意・%＝今日各區最高降雨機率", font=font(17, "Regular"), fill=SUB, anchor="rs")

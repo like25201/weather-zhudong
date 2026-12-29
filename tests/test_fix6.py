@@ -26,16 +26,17 @@ class CountyPopFallback(unittest.TestCase):
         {"date": "2026-12-20", "lo": 11, "hi": 16, "pop": None},  # 鄉鎮一週缺值
     ]
 
-    def test_1220_umbrella_via_county(self):
+    def test_1220_rain_via_county(self):
         w = insights.early_warning(self.DAYS, county_pops={"2026-12-20": 80})
         item = [i for i in w["items"] if i["date"] == "2026-12-20"][0]
         self.assertIn("降雨機率升至 80%", item["text"])
-        self.assertIn("帶傘", item["text"])
+        self.assertNotIn("帶傘", item["text"])
+        self.assertIn("降雨機率升至", item["text"])
 
-    def test_no_county_no_umbrella(self):
+    def test_no_county_no_rain(self):
         w = insights.early_warning(self.DAYS)
         item = [i for i in w["items"] if i["date"] == "2026-12-20"][0]
-        self.assertNotIn("帶傘", item["text"])
+        self.assertNotIn("降雨機率", item["text"])
 
 
 class ComfortCalibration(unittest.TestCase):

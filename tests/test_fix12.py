@@ -143,18 +143,18 @@ class Panel(unittest.TestCase):
         self.assertGreaterEqual(morning.JUDGE_PT, 24)
 
     def test_panel_stays_below_sketch(self):
-        # 2026-12-24 裁決：判讀最多兩行，面板不得蓋到示意圖元素（scene.SAFE_BOTTOM）
+        # 2026-12-24 裁決：判讀最多三行（20261229-01），面板不得蓋到示意圖元素（scene.SAFE_BOTTOM）
         import scene
         h = 28 + morning.JUDGE_LINE * morning.JUDGE_MAX + 6
         self.assertGreaterEqual(scene.H - h, scene.SAFE_BOTTOM)
 
     @unittest.skipUnless(has_fonts("Regular", "Bold"), "沒有 Pillow 或 Noto CJK 字型")
-    def test_panel_two_lines_one_sentence_each(self):
+    def test_panel_lines_one_sentence_each(self):
         from PIL import Image, ImageDraw
         img = Image.new("RGB", (1080, 900), "#9fb8d0"); d = ImageDraw.Draw(img)
         sents = ["冷高壓偏強：氣壓 1027 hPa、東北風", "鋒面通過轉濕冷：09–15 時，降雨機率 80%、風向轉北", "東北季風迎風面短暫雨：北桃降雨機率 40%、24 站偏北風"]
         lines = morning.judgement_lines(d, sents)
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), morning.JUDGE_MAX)
         for line, s in zip(lines, sents):                        # 照重要順序、一行一句
             self.assertTrue(line.startswith("・" + s.split("：")[0] + "："), line)
             self.assertLessEqual(d.textlength(line, font=morning.font(morning.JUDGE_PT, "Bold")), morning.SW - 32)
@@ -194,7 +194,7 @@ class Regression(unittest.TestCase):
         base = 1080 + morning.UP + 30 * 0
         # 在底線上方 6px 掃第 1 區：藍色柱（#1747A6／#3B8FD0）應連成三段，段間距 ≤6px
         y = base - 6
-        w = 1080 / 5
+        w = 1080 / len(regs)
         x0, x1 = int(w / 2 - 90), int(w / 2 + 90)
         def barpx(px): return px[2] > 150 and px[0] < 90
         runs, cur = [], None
