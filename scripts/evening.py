@@ -144,7 +144,7 @@ def alert_line(key, now, get, card=None):
 
 
 def region_lines(key, day, get, card=None):
-    """五區明天：縣市預報平均（和早報同一算法）。缺的區照寫無資料。"""
+    """六區明天（和早報同一算法）。缺的區照寫無資料。"""
     card = {} if card is None else card
     card["regions"] = []
     try:
@@ -155,13 +155,13 @@ def region_lines(key, day, get, card=None):
             print("晚報五區區間", line)
     except Exception as e:
         print("晚報：五區預報讀不到", type(e).__name__)
-        return ["五區：縣市預報抓不到"]
-    out = ["五區（明天 6 時後，區內最低到最高）"]
+        return ["各區：縣市預報抓不到"]
+    out = ["六區（明天 6 時後，區內最低到最高）"]
     for r in regs:
-        if r["name"] == "中～屏":                 # 只記在 log，供核對體感詞依據
+        if r["name"] in morning.MERGED:          # 只記在 log，供核對體感詞依據
             wet, total = morning.rain_slots(r)
             rh = "無資料" if r["rh"] is None else f"{r['rh']:.0f}%"
-            print(f"晚報：中～屏判定依據 有雨時段 {wet}/{total}、濕度 {rh}")
+            print(f"晚報：{r['name']}判定依據 有雨時段 {wet}/{total}、濕度 {rh}")
         if r["lo"] is None or r["hi"] is None:
             out.append(f"{r['name']}：無資料")
             card["regions"].append({"name": r["name"], "temp": None})

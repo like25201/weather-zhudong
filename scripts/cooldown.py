@@ -58,7 +58,7 @@ def render(path, res, note, now):
     BG, CARD, INK, SUB, LINE, BLUE, TEAL = morning.BG, morning.CARD, morning.INK, morning.SUB, morning.LINE, morning.BLUE, morning.TEAL
     f = morning.font
     rows = res["rows"]
-    W, H = 1080, 1290
+    W, H = 1080, 1290 + 132 * max(0, len(rows) - 5)      # 每多一區加一列高
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
 

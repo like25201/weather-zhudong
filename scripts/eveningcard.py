@@ -98,7 +98,7 @@ def draw(d, stamp):
         text(x + half / 2, y + 74, temp, 70, BLUE, anchor="ma", width=half - 24)
 
     y += 196
-    text(M + 8, y, "五區　明天 6 時後・區內最低到最高", 36, SUB)
+    text(M + 8, y, "六區　明天 6 時後・區內最低到最高", 36, SUB)
     text(W - M - 8, y, "雨＝最高機率", 30, SUB, False, "ra")
     y += 56
     regions = d["regions"]

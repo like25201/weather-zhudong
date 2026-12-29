@@ -442,10 +442,13 @@ def outlook_trigger(days):
     return bool(reasons), reasons
 
 
+WARN_LOW = 13          # 提前預警的低溫門檻（°C，含）
+
+
 def early_warning(days, today=None, county_pops=None, taipei=None):
     """提前 2-3 天預警文字；無明顯事件回 None。
 
-    事件：未來 1-3 天低溫 <=15°、單日高溫降 >=4°、降雨機率 >=60%
+    事件：未來 1-3 天低溫 <=13°（20261229-01 由 15° 改）、單日高溫降 >=4°、降雨機率 >=60%
     且較今日上升 >=30 個百分點。回傳含事件日期的 dict 供去重。
 
     措辭分級（修正包3，2026-12-15 實測教訓）：提醒只提實際觸發的
@@ -464,7 +467,7 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
     hits = []
     for prev, cur in zip(days, days[1:4]):
         tags, advice = [], []
-        if cur.get("lo") is not None and cur["lo"] <= 15:
+        if cur.get("lo") is not None and cur["lo"] <= WARN_LOW:
             tags.append(f"低溫約 {round(cur['lo'])}°")
             advice.append("注意保暖")
         drop = high_drop(prev, cur)
@@ -542,7 +545,7 @@ def _fit_font(d, text, size, max_w, weight="Bold"):
 
 
 def render_distribution(path, periods, stamp):
-    """溫度/天氣分布圖（A2 直式大字版）：四時段 × 五區，格子加高，
+    """溫度/天氣分布圖（A2 直式大字版）：四時段 × 六區，格子加高，
     氣溫底下的天氣字放大粗體（40pt，約溫度 58pt 的 70%）。
     periods: [(時段名, [ {name, temp, wx}, ...五區 ]), ...]
     失敗（缺 Pillow/字型/資料）回 False，不丟例外、不擋部署。
@@ -563,8 +566,8 @@ def render_distribution(path, periods, stamp):
         for label, rows in periods:
             d.text((32, y + 24), label, font=_font(38, "Bold"), fill=INK, anchor="lm")
             y += label_h
-            bw = (W - 64 - 4 * 12) // 5
-            for i, r in enumerate(rows[:5]):
+            bw = (W - 64 - (len(rows) - 1) * 12) // len(rows)
+            for i, r in enumerate(rows):
                 x = 32 + i * (bw + 12)
                 # 竹、苗是 Liu 所在區，底色加深標重點（A2 預覽）
                 fill = "#B9D4F2" if r["name"] == "竹、苗" else _temp_color(r.get("temp"))
@@ -601,7 +604,7 @@ def _outlook_region_lines(region_days, date):
             pop = "雨 –" if day.get("pop") is None else f"雨{round(day['pop'])}%"
             parts.append(f"{short}{round(day['lo'])}-{round(day['hi'])}° {pop}")
     if all(p.endswith("無資料") for p in parts):
-        return ["五區：預報未涵蓋（無資料）"]
+        return ["各區：預報未涵蓋（無資料）"]
     return ["・".join(parts[i:i + 2]) for i in range(0, len(parts), 2)]
 
 
