@@ -52,32 +52,36 @@ def draw(d, stamp):
         text(W / 2, y + 305, d["felt"], 46, RED, anchor="ma", width=full)
 
     y += 406
+    # 有事才畫：沒有特報、冷空氣未達分級就不佔版面；「抓不到資料」不等於沒事，留一行灰字
     a = d["alert"]
     if a["state"] == "active":
         fill = next((v for k, v in (("紅", RED), ("橙", ORANGE), ("黃", YELLOW)) if k in a["color"]), YELLOW)
-        title, sub = f"低溫特報 {a['color']}", f"{a['home'].split('（')[0]}・到 {a['until']}"
-    else:
-        fill = GRAY
-        title = "低溫特報　查無生效中" if a["state"] == "none" else "低溫特報　未確認"
-        sub = "只涵蓋低溫特報" if a["state"] == "none" else "這次抓不到資料"
-    c.rounded_rectangle([M, y, W - M, y + 182], 24, fill=fill)
-    text(W / 2, y + 16, title, 62, "#FFFFFF", anchor="ma", width=full)
-    text(W / 2, y + 108, sub, 40, "#FFFFFF", anchor="ma", width=full)
+        c.rounded_rectangle([M, y, W - M, y + 182], 24, fill=fill)
+        text(W / 2, y + 16, f"低溫特報 {a['color']}", 62, "#FFFFFF", anchor="ma", width=full)
+        text(W / 2, y + 108, f"{a['home'].split('（')[0]}・到 {a['until']}", 40, "#FFFFFF", anchor="ma", width=full)
+        y += 198
 
-    y += 198
+    graded = d["level"] not in ("未達分級", "不定級")
     parts = lasting_lines(d.get("lasting"))
     if d.get("radiative"):                      # 「…有輻射冷卻：三項依據」拆兩行
         head, _, proof = d["radiative"].partition("：")
         parts += [head] + ([proof] if proof else [])
-    height = 100 + 54 * len(parts) + 28 if parts else 100
-    box(y, y + height)
-    text(M + P, y + 20, f"冷空氣　{d['level']}", 54, RED)
-    text(W - M - P, y + 36, f"預報・台北低溫 {d['taipei']}" if d.get("taipei") else "沒有台北預報資料",
-         34, SUB, False, "ra")
-    for i, part in enumerate(parts):
-        text(M + P, y + 100 + 54 * i, part, 40, width=full)
+    if graded or parts:
+        height = 100 + 54 * len(parts) + 28 if parts else 100
+        box(y, y + height)
+        text(M + P, y + 20, f"冷空氣　{d['level']}" if graded else "低溫提醒", 54, RED)
+        if graded and d.get("taipei"):
+            text(W - M - P, y + 36, f"預報・台北低溫 {d['taipei']}", 34, SUB, False, "ra")
+        for i, part in enumerate(parts):
+            text(M + P, y + 100 + 54 * i, part, 40, width=full)
+        y += height + 16
 
-    y += height + 16
+    missing = ([] if a["state"] != "unknown" else ["低溫特報：這次抓不到資料，未確認"]) \
+        + ([] if d["level"] != "不定級" else ["冷空氣：沒有台北預報資料，不定級"])
+    for line in missing:
+        text(M + 8, y, line, 36, SUB, width=W - 2 * M - 16)
+        y += 56
+
     box(y, y + 226)
     text(M + P, y + 16, "降雨機率", 36, SUB)
     if not d["pops"]:

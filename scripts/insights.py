@@ -172,7 +172,7 @@ def cold_duration(sec, now, limit=DUR_LIMIT, min_hours=DUR_MIN):
     pts = sorted(merged.items())
 
     def md(t):
-        return f"{t.month}/{t.day} {t.hour} 時"
+        return f"{t.month}月{t.day}日 {t.hour} 時"   # 不用 M/D：「1/1 6 時」易看成 1/16
 
     start = last = None
     head_unknown = False                       # 起點就是手上第一筆：實際可能更早開始
