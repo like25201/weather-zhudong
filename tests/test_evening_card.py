@@ -176,9 +176,9 @@ class EveningCard(unittest.TestCase):
         self.assertEqual(seen["key"], "k")
 
     def test_lasting_wording(self):
-        self.assertEqual(eveningcard.lasting_lines("竹東已連續約 25 小時在 13° 以下，預計到 12/28 9 時、整段約 63 小時"),
-                         ["竹東 13° 以下已約 25 小時", "預計到 12/28 9 時，整段約 63 小時"])
-        self.assertIn("至少", "".join(eveningcard.lasting_lines("竹東自 12/25 16 時起連續至少約 30 小時在 13° 以下（預報只看到 12/26 22 時）")))
+        self.assertEqual(eveningcard.lasting_lines("竹東已連續約 25 小時在 13° 以下，預計到 12月28日 9 時、整段約 63 小時"),
+                         ["竹東 13° 以下已約 25 小時", "預計到 12月28日 9 時，整段約 63 小時"])
+        self.assertIn("至少", "".join(eveningcard.lasting_lines("竹東自 12月25日 16 時起連續至少約 30 小時在 13° 以下（預報只看到 12月26日 22 時）")))
 
     def test_workflow_order(self):
         with open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "update.yml"), encoding="utf-8") as f:

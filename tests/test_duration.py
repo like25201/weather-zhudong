@@ -17,11 +17,11 @@ def sec(temps, step=1, **extra):
 
 class Duration(unittest.TestCase):
     def test_starting_this_hour_counts_to_last_cold_point(self):
-        self.assertEqual(insights.cold_duration(sec([13] * 30 + [14]), NOW), "竹東自 12/25 5 時起連續約 29 小時在 13° 以下")
+        self.assertEqual(insights.cold_duration(sec([13] * 30 + [14]), NOW), "竹東自 12月25日 5 時起連續約 29 小時在 13° 以下")
 
     def test_later_start(self):
         self.assertEqual(insights.cold_duration(sec([16] * 16 + [12] * 40 + [15]), NOW),
-                         "竹東自 12/25 21 時起連續約 39 小時在 13° 以下")
+                         "竹東自 12月25日 21 時起連續約 39 小時在 13° 以下")
 
     def test_threshold_of_24_hours(self):
         self.assertIsNone(insights.cold_duration(sec([12] * 24 + [15]), NOW))
@@ -29,7 +29,7 @@ class Duration(unittest.TestCase):
 
     def test_data_ends_while_still_cold(self):
         self.assertEqual(insights.cold_duration(sec([11] * 31), NOW),
-                         "竹東自 12/25 5 時起連續至少約 30 小時在 13° 以下（預報只看到 12/26 11 時）")
+                         "竹東自 12月25日 5 時起連續至少約 30 小時在 13° 以下（預報只看到 12月26日 11 時）")
 
     def test_three_hour_steps(self):
         self.assertIn("約 24 小時", insights.cold_duration(sec([12] * 9 + [15], step=3), NOW))
@@ -41,12 +41,12 @@ class Duration(unittest.TestCase):
     def test_started_run_is_judged_on_the_whole_stretch(self):
         s = sec([15] + [12] * 31 + [15])
         self.assertEqual(insights.cold_duration(s, NOW + timedelta(hours=11)),
-                         "竹東已連續約 10 小時在 13° 以下，預計到 12/26 12 時、整段約 30 小時")
+                         "竹東已連續約 10 小時在 13° 以下，預計到 12月26日 12 時、整段約 30 小時")
         self.assertIsNone(insights.cold_duration(s, NOW + timedelta(hours=32)))     # 已回溫
 
     def test_started_before_the_data_says_at_least(self):
         self.assertEqual(insights.cold_duration(sec([12] * 31 + [15]), NOW + timedelta(hours=10)),
-                         "竹東已連續至少約 10 小時在 13° 以下，預計到 12/26 11 時、整段至少約 30 小時")
+                         "竹東已連續至少約 10 小時在 13° 以下，預計到 12月26日 11 時、整段至少約 30 小時")
 
     def test_history_keeps_the_real_start(self):
         old = sec([15] + [12] * 31 + [15])
@@ -54,7 +54,7 @@ class Duration(unittest.TestCase):
         new["earlier"] = insights.cold_history(old, new)
         self.assertEqual(len(new["earlier"]), 20)                     # 含起點前那筆 15°
         self.assertEqual(insights.cold_duration(new, NOW + timedelta(hours=20)),
-                         "竹東已連續約 19 小時在 13° 以下，預計到 12/26 12 時、整段約 30 小時")
+                         "竹東已連續約 19 小時在 13° 以下，預計到 12月26日 12 時、整段約 30 小時")
         later = {**old, "data": {"溫度": old["data"]["溫度"][25:]}}   # 再下一輪：接得上上一輪的 earlier
         self.assertEqual(insights.cold_history(new, later)[0], old["data"]["溫度"][0])
 
@@ -93,11 +93,11 @@ class BoardData(unittest.TestCase):
 
     def test_before_it_starts(self):
         for now in (datetime(2026, 12, 24, 23, 11, tzinfo=fetch.TPE), NOW):
-            self.assertEqual(insights.cold_duration(board(), now), "竹東自 12/25 16 時起連續約 65 小時在 13° 以下")
+            self.assertEqual(insights.cold_duration(board(), now), "竹東自 12月25日 16 時起連續約 65 小時在 13° 以下")
 
     def test_once_started(self):
         self.assertEqual(insights.cold_duration(board(), datetime(2026, 12, 26, 5, 40, tzinfo=fetch.TPE)),
-                         "竹東已連續約 13 小時在 13° 以下，預計到 12/28 9 時、整段約 65 小時")
+                         "竹東已連續約 13 小時在 13° 以下，預計到 12月28日 9 時、整段約 65 小時")
 
 
 class Carry(unittest.TestCase):
@@ -120,7 +120,7 @@ class Evening(unittest.TestCase):
         return evening.compose({"hourly": sec(temps)}, NOW, "", no_net)[0]
 
     def test_line_only_when_long_enough(self):
-        self.assertIn("低溫持續：竹東自 12/25 5 時起連續約 29 小時在 13° 以下", self.text([12] * 30 + [15]))
+        self.assertIn("低溫持續：竹東自 12月25日 5 時起連續約 29 小時在 13° 以下", self.text([12] * 30 + [15]))
         self.assertNotIn("低溫持續", self.text([12] * 5 + [20] * 30))
 
 
