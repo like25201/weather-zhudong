@@ -3,7 +3,8 @@
 
 版式見 repo 根目錄 STANDARD.md，改版式先改標準再改程式。
 資料口徑：氣象署縣市一週預報，各地區為所屬縣市的最低溫到最高溫；竹東取鄉鎮預報。
-任一格缺資料就整張不出圖（預警文字照推），不編造。
+某區有縣市缺資料時，只用有資料的縣市算，該格標「缺 N 縣市」；只有竹苗整區缺（含全部都缺）
+才整張不出圖（預警文字照推），不編造（瓜瓜 2026-12-30 任務 20261230-01）。
 """
 from datetime import date, timedelta
 
@@ -64,6 +65,12 @@ def region_cell(data, names, days):
     return lo, hi, word
 
 
+def partial_cell(data, names, days):
+    """低溫特報表用：只算欄內每天都有資料的縣市。回傳 (格子或 None, 缺幾個縣市)。"""
+    have = [n for n in names if region_cell(data, [n], days) is not None]
+    return (region_cell(data, have, days) if have else None), len(names) - len(have)
+
+
 def columns(today):
     """明天、後天、大後天各一欄，第四、五天併一欄。"""
     d = [today + timedelta(days=i) for i in range(1, 6)]
@@ -112,9 +119,10 @@ def render_cold(path, data, home_days, today, stamp):
     try:
         cols = columns(today)
         keys = [[d.isoformat() for d in c] for c in cols]
-        rows = [(name, [region_cell(data, ns, k) for k in keys]) for name, ns in REGIONS]
+        rows = [(name, [partial_cell(data, ns, k) for k in keys]) for name, ns in REGIONS]
         title = headline(home_days, today)
-        if title is None or any(c is None for _, cells in rows for c in cells):
+        home = [cell for cell, _ in dict(rows)[HOME_REGION]]
+        if title is None or any(c is None for c in home):
             return False
         from PIL import Image, ImageDraw
         img = Image.new("RGB", (1080, 1420), BG)
@@ -126,7 +134,6 @@ def render_cold(path, data, home_days, today, stamp):
         t(540, 78, title[0], 96, BLUE)
         t(540, 178, title[1], 54, RED)
         xs = [254 + i * 199 for i in range(4)]
-        home = dict(rows)[HOME_REGION]
         prev_hi = None
         for x, col, cell in zip(xs, cols, home):
             label = f"{WEEK[col[0].weekday()]} {col[0].day}" if len(col) == 1 else \
@@ -142,13 +149,22 @@ def render_cold(path, data, home_days, today, stamp):
             d.rounded_rectangle([24, y, 1056, y + 124], 22, fill=SEL if mine else CARD,
                                 outline=BLUE if mine else LINE, width=3 if mine else 2)
             t(138, y + 62, name, 42)
-            for x, (lo, hi, word) in zip(xs, cells):
-                d.rounded_rectangle([x, y + 10, x + 188, y + 114], 18, fill=FILL[word])
-                t(x + 94, y + 46, f"{lo}–{hi}°", 48)
-                t(x + 94, y + 90, word, 28, SUB)
+            for x, (cell, missing) in zip(xs, cells):
+                d.rounded_rectangle([x, y + 10, x + 188, y + 114], 18, fill=FILL[cell[2]] if cell else LINE)
+                if cell:
+                    t(x + 94, y + (58 if missing else 46), f"{cell[0]}–{cell[1]}°", 40 if missing else 48)
+                    t(x + 94, y + (95 if missing else 90), cell[2], 22 if missing else 28, SUB)
+                else:
+                    t(x + 94, y + 46, "缺資料", 36, SUB)
+                if missing:
+                    # 有資料時放在溫度上方（溫度略縮小下移），整區缺時放在「缺資料」下方
+                    t(x + 94, y + (25 if cell else 90), f"缺 {missing} 縣市", 20, RED)
             y += 136
         t(32, y + 22, "各區為區內縣市最低到最高（併欄取兩天）；低溫屬清晨那天；竹東為鄉鎮預報", 24, SUB, "lm", "Regular")
         t(32, y + 62, f"資料：中央氣象署一週預報・{stamp}", 26, SUB, "lm", "Regular")
+        if any(missing for _, cells in rows for _, missing in cells):
+            t(32, y + 100, "標「缺 N 縣市」的格子只用有資料的縣市計算", 24, RED, "lm", "Regular")
+            y += 38
         img.crop((0, 0, 1080, y + 96)).save(path, "JPEG", quality=90)
         return True
     except Exception as e:

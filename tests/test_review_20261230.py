@@ -81,6 +81,36 @@ class Degrade(unittest.TestCase):
             self.assertGreater(os.path.getsize(path), 10000)
 
 
+class WeekCardMissing(unittest.TestCase):
+    def data(self, *drop):
+        el = WeekCard().county(14, 22)
+        return {n: el for _, ns in wc.REGIONS for n in ns if n not in drop}
+
+    def render(self, data):
+        try:
+            wc._font(20)
+        except Exception:
+            self.skipTest("缺 Pillow 或字型")
+        home = [{"date": (TODAY + timedelta(days=i)).isoformat(), "lo": 10, "hi": 18} for i in range(7)]
+        with tempfile.TemporaryDirectory() as d:
+            return wc.render_cold(os.path.join(d, "w.jpg"), data, home, TODAY, "測試")
+
+    def test_counts_only_counties_with_data(self):
+        days = [(TODAY + timedelta(days=1)).isoformat()]
+        cell, missing = wc.partial_cell(self.data("新北市"), ["臺北市", "新北市", "桃園市"], days)
+        self.assertEqual((cell[:2], missing), ((14, 22), 1))
+        self.assertEqual(wc.partial_cell({}, ["基隆市", "宜蘭縣"], days), (None, 2))
+
+    def test_other_region_missing_still_renders(self):
+        self.assertTrue(self.render(self.data("新北市")))
+        self.assertTrue(self.render(self.data("花蓮縣", "臺東縣")))
+        self.assertTrue(self.render(self.data("新竹市")))          # 竹苗只缺一縣市
+
+    def test_home_region_or_all_missing_blocks(self):
+        self.assertFalse(self.render(self.data("新竹市", "新竹縣", "苗栗縣")))
+        self.assertFalse(self.render({}))
+
+
 class Humidity(unittest.TestCase):
     def test_daytime_mean_not_day_max(self):
         rows = [{"t": f"2026-12-30T{h:02d}:00:00+08:00", "RelativeHumidity": str(v)}

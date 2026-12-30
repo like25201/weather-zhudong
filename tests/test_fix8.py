@@ -44,7 +44,10 @@ class TestColdChart(unittest.TestCase):
             p = os.path.join(td, "c.jpg")
             self.assertTrue(wc.render_cold(p, data, HOME, TODAY, "測試"))
             self.assertGreater(os.path.getsize(p), 10000)
-            del data["花蓮縣"]
+            del data["花蓮縣"]                                  # 他區缺一縣市：照出並標示（任務 20261230-01）
+            self.assertTrue(wc.render_cold(p, data, HOME, TODAY, "測試"))
+            for n in ("新竹市", "新竹縣", "苗栗縣"):              # 竹苗整區缺：不出
+                del data[n]
             self.assertFalse(wc.render_cold(p, data, HOME, TODAY, "測試"))
 
 
