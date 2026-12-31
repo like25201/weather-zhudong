@@ -1,0 +1,34 @@
+# 任務 20261231-01 週卡逐日版預覽：只在這條分支跑，只產圖並 commit 回本分支。
+# 只帶氣象署金鑰、沒有推播金鑰、沒有部署權限、不碰 main。產完圖即刪除本檔。
+name: preview-week
+on:
+  push:
+    branches: [claude/exciting-bardeen-gtphij]
+    paths: [.github/workflows/preview-week.yml]
+permissions:
+  contents: write
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/claude/exciting-bardeen-gtphij'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -q pillow
+      - run: |
+          sudo timeout 90 apt-get update -qq || true
+          sudo DEBIAN_FRONTEND=noninteractive timeout 300 apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+      - run: mkdir -p docs/preview/20261231-week
+      - run: python scripts/week_daily_preview.py fetch docs/preview/20261231-week
+        env:
+          CWA_API_KEY: ${{ secrets.CWA_API_KEY }}
+      - run: python scripts/week_daily_preview.py render docs/preview/20261231-week
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/preview/20261231-week
+          git commit -m "預覽圖：週卡現行版與逐日版對照（任務 20261231-01）[skip ci]"
+          git push origin HEAD:claude/exciting-bardeen-gtphij
