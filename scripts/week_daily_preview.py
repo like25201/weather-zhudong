@@ -23,10 +23,22 @@ def pull(outdir):
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
 
 
+def low_only(data, names, day):
+    """只有清晨低溫（高溫或天氣還沒報到）的格子 → (低溫或 None, 缺幾個縣市)。"""
+    lows = []
+    for n in names:
+        v = [float(r["MinTemperature"]) for r in data.get(n, {}).get("最低溫度", [])
+             if insights.low_date(r) == day and r.get("MinTemperature") not in (None, "")]
+        if v:
+            lows.append(min(v))
+    return (int(min(lows) + 0.5) if lows else None), len(names) - len(lows)
+
+
 def day_columns(data, today):
     """明天起最多 7 天；尾端完全沒資料的日子不開欄，中間缺的留欄標缺。"""
     days = [today + timedelta(days=i) for i in range(1, DAYS + 1)]
-    while days and all(wc.partial_cell(data, ns, [days[-1].isoformat()])[0] is None for _, ns in wc.REGIONS):
+    while days and all(low_only(data, ns, days[-1].isoformat())[0] is None
+                       and wc.partial_cell(data, ns, [days[-1].isoformat()])[0] is None for _, ns in wc.REGIONS):
         days.pop()
     return days
 
@@ -58,6 +70,8 @@ def render_daily(path, data, home_days, today, stamp):
         if cell:
             for j, word in enumerate(wc.column_note(prev_hi, cell).split("、")):
                 t(c, 370 + j * 34, word, 28, wc.SUB)
+        elif low_only(data, dict(wc.REGIONS)[wc.HOME_REGION], day.isoformat())[0] is not None:
+            t(c, 370, "僅清晨", 28, wc.SUB)
         prev_hi = cell[1] if cell else None                    # 缺天不跨天比降溫
     y = 432
     for name, cells in rows:
@@ -65,19 +79,28 @@ def render_daily(path, data, home_days, today, stamp):
         d.rounded_rectangle([14, y, 1070, y + 176], 22, fill=wc.SEL if mine else wc.CARD,
                             outline=wc.BLUE if mine else wc.LINE, width=3 if mine else 2)
         t(78, y + 88, name, 36)
-        for x, (cell, missing) in zip(xs, cells):
+        for x, day, (cell, missing) in zip(xs, cols, cells):
             c = x + w // 2
             d.rounded_rectangle([x, y + 8, x + w, y + 168], 18, fill=wc.FILL[cell[2]] if cell else wc.LINE)
             if cell:
                 t(c, y + 44, f"{cell[1]}°", 54)
                 t(c, y + 101, f"{cell[0]}°", 54, wc.BLUE)
                 t(c, y + 147, f"缺{missing}縣市" if missing else cell[2], 26, wc.RED if missing else wc.SUB)
-            else:
+                continue
+            lo, gone = low_only(data, dict(wc.REGIONS)[name], day.isoformat())
+            if lo is None:
                 t(c, y + 88, "缺資料", 30, wc.SUB)
+            else:
+                t(c, y + 44, "高缺", 30, wc.SUB)
+                t(c, y + 101, f"{lo}°", 54, wc.BLUE)
+                if gone:
+                    t(c, y + 147, f"缺{gone}縣市", 26, wc.RED)
         y += 188
     lines = ["每格上面＝最高溫、下面（藍字）＝最低溫；底色黃晴、灰陰、藍雨",
              "區內縣市最低到最高；低溫屬清晨那天；大標看竹東未來 5 天",
              f"資料：中央氣象署一週預報・{stamp}"]
+    if any(c is None for _, cells in rows for c, _ in cells):
+        lines.insert(2, "「高缺」＝預報只報到當天清晨，還沒有高溫與天氣")
     if len(cols) < DAYS:
         lines.insert(2, f"預報目前只到 {cols[-1].month}/{cols[-1].day}，之後不顯示")
     for i, s in enumerate(lines):
@@ -107,7 +130,8 @@ def report(data, today):
             cell, missing = wc.partial_cell(data, ns, [day])
             per = "　".join(f"{n} {g[0]:g}/{g[1]:g}" if g else f"{n} 缺"
                            for n in ns for g in [wc.county_day(data.get(n, {}), day)])
-            lines.append(f"{name} {day[5:]}：{cell}　缺{missing}｜{per}")
+            tail = "" if cell else f"　僅清晨低溫 {low_only(data, ns, day)[0]}"
+            lines.append(f"{name} {day[5:]}：{cell}　缺{missing}{tail}｜{per}")
     return "\n".join(lines) + "\n"
 
 
