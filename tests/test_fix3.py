@@ -15,7 +15,7 @@ def day(date, lo, hi, pop):
 class TestWarningWording(unittest.TestCase):
     def test_low_temp_only_no_rain_mention(self):
         # 2026-12-16 實測情境：低溫13°、降雨機率20% → 只提保暖，不提降雨
-        days = [day("2026-12-15", 13, 21, 10), day("2026-12-16", 13, 25, 20)]
+        days = [day("2026-12-15", 16, 21, 10), day("2026-12-16", 13, 25, 20)]   # 20270101-01：前一天已 13° 就不重推
         warn = insights.early_warning(days)
         self.assertIsNotNone(warn)
         self.assertIn("保暖", warn["text"])

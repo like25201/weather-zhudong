@@ -19,6 +19,18 @@ def _num(v):
         return None
 
 
+# 濕冷的代理條件（任務 20270101-01）：只在雨量觀測拿不到時用（濕度高、陰天不單獨成立濕冷）。
+PROXY_FELT, PROXY_RH, PROXY_HI = 10, 70, 16
+
+
+def proxy_damp_cold(r):
+    """觀測缺（r 沒有 night_rain）時：體感 ≤10°（Open-Meteo 模式估算）、陰佔一半以上、濕度 ≥70%、高溫 ≤16° 四項齊備。"""
+    hi, rh, felt, wx = r.get("hi"), r.get("rh"), r.get("felt"), r.get("wx") or []
+    if "night_rain" in r or None in (hi, rh, felt) or not wx:
+        return False
+    return felt <= PROXY_FELT and rh >= PROXY_RH and hi <= PROXY_HI and sum("陰" in str(w) for w in wx) * 2 >= len(wx)
+
+
 def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
     """舒適度用詞（修正包6，Liu 2026-12-16/17 校準）：看清晨低溫+濕度+降雨，
     不被白天高溫拉走。15-17°寫稍涼（17°左右台灣算涼/冷），濕+雨寫濕涼，
@@ -54,6 +66,15 @@ def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
 def region_phrase(r):
     """早報六區用：r 需有 hi/lo/pops/wx，可選 rh（平均相對濕度）。"""
     pops = [p for p in r.get("pops", []) if p is not None]
+    hi, lo = r.get("hi"), r.get("lo")
+    if hi is not None:
+        low = hi if lo is None else lo
+        cold, cool = low <= 14 or hi <= 18, low <= 17
+        # 任務 20270101-01：不只看降雨機率。夜裡雨量站實測有雨 → 濕；沒觀測用體感代理條件
+        if cold and (r.get("night_rain") or proxy_damp_cold(r)):
+            return "濕冷"
+        if cool and r.get("night_rain"):
+            return "濕涼"
     return comfort_phrase(r.get("hi"), r.get("lo"), max(pops) if pops else 0,
                           r.get("rh"), " ".join(r.get("wx", [])))
 
@@ -501,9 +522,20 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
         return d.get("pop") if d.get("pop") is not None else county_pops.get(d.get("date"))
     base_pop = pop_of(days[0]) or 0
     hits = []
+    # 任務 20270101-01：已在進行的寒冷不以未來某日當新起點重推；只有轉冷、再降 2° 以上、冷空氣升級才講
+    def rank_of(d):
+        return COLD_RANK.get(cold_level((taipei or {}).get(d.get("date"))), 0)
+    spell = days[0]["lo"] if days[0].get("lo") is not None and days[0]["lo"] <= WARN_LOW else None
+    level = rank_of(days[0])
     for prev, cur in zip(days, days[1:4]):
         tags, advice, marks = [], [], {}
-        if cur.get("lo") is not None and cur["lo"] <= WARN_LOW:
+        low = cur.get("lo")
+        new_low = low is not None and low <= WARN_LOW and (spell is None or low <= spell - WARN_UPGRADE["lo"])
+        new_cold = rank_of(cur) > level
+        # spell＝這波寒冷上次講過（或今天）的低溫；每天慢降 1° 累積滿 2° 仍會講
+        spell = (low if new_low else spell) if low is not None and low <= WARN_LOW else None
+        level = rank_of(cur)
+        if new_low:
             tags.append(f"低溫約 {round(cur['lo'])}°")
             advice.append("注意保暖")
             marks["lo"] = round(cur["lo"])
@@ -514,7 +546,7 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
                 advice.append("留意降溫、適時添衣")
             marks["drop"] = drop
         tc = cold_clause(taipei, cur.get("date"))      # 冷空氣等級只看台北預報低溫；沒資料就不寫等級
-        if tc:
+        if tc and new_cold:
             tags.append(tc)
             if "注意保暖" not in advice:
                 advice.insert(0, "注意保暖")

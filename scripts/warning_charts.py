@@ -94,6 +94,21 @@ def headline(home_days, today):
         return f"{first.month}/{first.day}" + "".join(f"、{date.fromisoformat(x['date']).day}" for x in xs[1:3])
 
     lo = min(x["lo"] for x in days)
+    # 任務 20270101-01：今天已經冷就講持續寒冷與低溫日期，不寫「明天起轉冷」
+    now_ = next((x for x in home_days if x["date"] == today.isoformat()
+                 and x.get("lo") is not None and x.get("hi") is not None), None)
+    if now_ and now_["lo"] <= 15 and now_["hi"] < 20:
+        spell, low = [now_], round(min(now_["lo"], lo))
+        for x in days:
+            if x["lo"] > insights.WARN_LOW or (date.fromisoformat(x["date"]) - date.fromisoformat(spell[-1]["date"])).days != 1:
+                break
+            spell.append(x)
+        a, b = date.fromisoformat(spell[0]["date"]), date.fromisoformat(spell[-1]["date"])
+        span = f"{a.month}/{a.day}" + (f"–{b.month}/{b.day}" if b != a else "")
+        if lo <= now_["lo"] - 2:
+            first = next(x for x in days if x["lo"] == lo)
+            return f"持續寒冷，{when(first)}更冷", f"竹東低溫 {round(lo)}°（{md([x for x in days if x['lo'] == lo])}）"
+        return "持續寒冷", f"竹東低溫 {low}°（{span}）"
     if lo <= 15:
         # 轉冷日取白天也涼（高溫 <20°）的那天；只有入夜降到 15° 的前一天不算
         first = next((x for x in days if x["lo"] <= 15 and x["hi"] < 20), None) or \

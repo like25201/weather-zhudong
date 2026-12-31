@@ -120,6 +120,14 @@ def regions(summaries):
 
 
 def kind(r):
+    """圖示。濕冷／濕涼的區不配太陽（任務 20270101-01：圖示、體感詞、判讀同一結論）。"""
+    k = _sky_kind(r)
+    if k in ("sun", "suncloud", "sunrain") and r.get("lo") is not None and phrase(r) in ("濕冷", "濕涼"):
+        return "rain" if k == "sunrain" else "cloud"
+    return k
+
+
+def _sky_kind(r):
     if not r["wx"] and all(p is None for p in r["pops"]):
         return None
     peak = max((p for p in r["pops"] if p is not None), default=0)
@@ -172,9 +180,12 @@ def phrase(r):
     最高降雨機率 ≤20% 不寫濕冷（濕度高不單獨成立）；有雨、低溫端 ≤14°（冷詞不被溫差詞蓋掉）
     或 ≥22° 沿用原詞；高低差 ≥7° 寫「溫差稍大」；清晨 17–19°、白天 22–28°、濕度 <80% 寫「涼爽舒適」。"""
     base = insights.region_phrase(r)
+    lo, hi, rh = r.get("lo"), r.get("hi"), r.get("rh")
+    observed = base in ("濕冷", "濕涼") and (r.get("night_rain") or insights.proxy_damp_cold(r))
+    if observed:                 # 實測或體感代理成立的濕冷，不被降雨機率門檻蓋掉
+        return base
     if r.get("name") in MERGED:
         base = central_south_word(r, base)
-    lo, hi, rh = r.get("lo"), r.get("hi"), r.get("rh")
     if lo is None or hi is None:
         return base
     known = [p for p in r.get("pops", []) if p is not None]
@@ -188,6 +199,40 @@ def phrase(r):
     if 17 <= lo <= 19 and 22 <= hi <= 28 and rh is not None and rh < 80:
         return "涼爽舒適"
     return base
+
+
+# 夜裡降雨觀測（任務 20270101-01）：雨量站過去 6 小時累積
+NIGHT_MM = 0.5                 # 單站達此量才算有雨
+NIGHT_SHARE = 1 / 3            # 區內有雨測站比例
+HOME_KM, HOME_MIN = 10, 3      # 竹苗另看竹東周邊：10 公里內至少 3 站、半數以上有雨
+OBS_MAX_AGE = timedelta(hours=2)
+
+
+def night_rain(section, now):
+    """obs.json 的 rain 段 → {區名: (是否有雨, 有雨站數, 站數, 竹東周邊有雨站數, 周邊站數)}。
+    只在早報（清晨）用。觀測抓不到、沿用舊資料或超過 2 小時回 {}，不猜。"""
+    try:
+        if not section.get("ok") or section.get("stale") or now - datetime.fromisoformat(section["fetched"]) > OBS_MAX_AGE:
+            return {}
+        rows = [(s, s["h6"]) for s in section["data"]
+                if isinstance(s.get("h6"), (int, float)) and s.get("time")
+                and now - datetime.fromisoformat(s["time"]) <= OBS_MAX_AGE]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return {}
+    out = {}
+    for name, counties_ in REGIONS:
+        got = [(s, v) for s, v in rows if (s.get("county") or "").replace("台", "臺") in counties_]
+        if not got:
+            continue
+        hit = sum(v >= NIGHT_MM for _, v in got)
+        near = [v for s, v in got if name == "竹、苗" and s.get("km") is not None and s["km"] <= HOME_KM]
+        near_hit = sum(v >= NIGHT_MM for v in near)
+        wet = hit >= len(got) * NIGHT_SHARE or (len(near) >= HOME_MIN and near_hit * 2 >= len(near))
+        out[name] = (wet, hit, len(got), near_hit, len(near))
+    return out
+
+
+ALL_DAY_COLD = 15             # 竹東今天 6 時後最高溫 ≤ 此值 → 判讀用「全天」級用詞
 
 
 def temp_trend(prev, today):
@@ -207,7 +252,7 @@ def temp_trend(prev, today):
     return "氣溫變化小", "高低溫和昨天差不到2°"
 
 
-def overview_lines(hourly, day, prev, today):
+def overview_lines(hourly, day, prev, today, word=None, felt=None, rained=False):
     """早報概況判讀（任務 20261229-01）：回 [判讀句, 依據句]，只用管線真實欄位（昨今竹苗高低溫、
     竹東逐時的氣溫／降雨機率／濕度），不講地面天氣系統。能講的事實不到兩項就回 []。"""
     sec = hourly or {}
@@ -230,6 +275,17 @@ def overview_lines(hourly, day, prev, today):
     rh = round(sum(rhs) / len(rhs)) if rhs else None
     all_day = len(pops) >= 5 and all(v >= 50 for _, v in pops)      # 3 小時一格、6–24 時至少 5 格
 
+    if temps and max(temps) <= ALL_DAY_COLD:
+        # 任務 20270101-01：整天冷不能只寫「偏涼」。用詞跟竹苗格同一結論，依據分兩行
+        cold = "全天濕冷" if word == "濕冷" else "全天寒冷"
+        first = "、".join(x for x in (change, f"氣溫{min(temps):g}–{max(temps):g}°",
+                                     None if felt is None else f"體感{felt}°") if x)
+        second = "、".join(x for x in ("夜裡雨量站有雨" if rained else None,
+                                      None if peak is None else f"雨{peak:g}%",
+                                      None if rh is None else f"濕度{rh}%") if x)
+        head = "竹東" + (f"{trend}，" if trend and trend != "氣溫變化小" else "") + cold
+        return [head, "依據：" + first] + (["另：" + second] if second else [])
+
     parts, proof = [], []
     if trend:
         parts.append(trend)
@@ -240,6 +296,8 @@ def overview_lines(hourly, day, prev, today):
         cool = max(temps) <= 22 or min(temps) <= 14
         if peak >= 50:
             parts.append(("全天濕冷" if all_day else "有雨時濕冷") if cool else "留意降雨")
+        elif word == "濕冷":
+            parts.append("濕冷")
         elif cool:
             parts.append("偏涼")
     if len(parts) < 2:
@@ -951,6 +1009,15 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     data = counties(records)
     summaries = {c: county_summary(data[c], now.date().isoformat()) for _, cs in REGIONS for c in cs if c in data}
     regs = regions(summaries)
+    obs_rain = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("rain") or {})
+    night = night_rain(obs_rain, now)
+    felt = feel.lowest(feel.load(outdir), now.date().isoformat(), 6, now)
+    for r in regs:
+        if r["name"] == "竹、苗" and felt:
+            r["felt"] = felt[0]
+        if r["name"] in night:
+            r["night_rain"] = night[r["name"]][0]
+            print("早報夜雨觀測 {}：{}（區內 {}/{} 站、竹東周邊 {}/{} 站）".format(r["name"], *night[r["name"]]))
     for line in span_log(summaries):
         print("早報六區區間", line)
     lacking = [r["name"] for r in regs if r["hi"] is None]
@@ -1018,8 +1085,11 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     prev = previous_temps(state, now)
     try:    # 概況判讀放最前面；寒流且測站判讀已有句子時沿用寒流判讀，不重講
         today = next(([r["lo"], r["hi"]] for r in regs if r["name"] == "竹、苗"), None)
+        cell = next((r for r in regs if r["name"] == "竹、苗"), None)
         lines = overview_lines((load(os.path.join(outdir, "forecast.json"), {}) or {}).get("hourly"),
-                               now.date().isoformat(), prev, today)
+                               now.date().isoformat(), prev, today,
+                               word=phrase(cell) if cell and cell["hi"] is not None else None,
+                               felt=felt[0] if felt else None, rained=bool(cell and cell.get("night_rain")))
         if lines and not (cold_wave and extra.get("judgement")):
             print("早報概況判讀", lines)
             extra["judgement"] = (lines + extra.get("judgement", []))[:JUDGE_MAX]
