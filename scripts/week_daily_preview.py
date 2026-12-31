@@ -10,7 +10,7 @@ import insights
 import morning
 import warning_charts as wc
 
-DAYS = 7
+DAYS = 5
 
 
 def pull(outdir):
@@ -35,7 +35,7 @@ def low_only(data, names, day):
 
 
 def day_columns(data, today):
-    """明天起最多 7 天；尾端完全沒資料的日子不開欄，中間缺的留欄標缺。"""
+    """明天起最多 5 天（Liu 2026-12-31：7 天太壓迫）；尾端完全沒資料的日子不開欄，中間缺的留欄標缺。"""
     days = [today + timedelta(days=i) for i in range(1, DAYS + 1)]
     while days and all(low_only(data, ns, days[-1].isoformat())[0] is None
                        and wc.partial_cell(data, ns, [days[-1].isoformat()])[0] is None for _, ns in wc.REGIONS):
