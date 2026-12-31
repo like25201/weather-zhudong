@@ -57,7 +57,7 @@ class WeekCard(unittest.TestCase):
 
     def test_cell_is_min_to_max_not_average(self):
         data = {"新竹市": self.county(14, 24), "新竹縣": self.county(10, 20)}
-        days = [(TODAY + timedelta(days=i)).isoformat() for i in (4, 5)]     # 併欄兩天
+        days = [(TODAY + timedelta(days=i)).isoformat() for i in (4, 5)]     # 首頁雨區圖併欄兩天
         self.assertEqual(wc.region_cell(data, ["新竹市", "新竹縣"], days)[:2], (10, 24))
 
 

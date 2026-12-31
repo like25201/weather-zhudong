@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""預警圖：低溫特報表（六區 × 四欄），達提前預警門檻才產圖推播。
+"""預警圖：低溫特報表（六區 × 明天起 5 天），達提前預警門檻才產圖推播。
 
 版式見 repo 根目錄 STANDARD.md，改版式先改標準再改程式。
 資料口徑：氣象署縣市一週預報，各地區為所屬縣市的最低溫到最高溫；竹東取鄉鎮預報。
@@ -115,17 +115,19 @@ def column_note(prev_hi, cell):
 
 
 def render_cold(path, data, home_days, today, stamp):
-    """data: {縣市: {要素: [{t, ...}]}}（縣市一週預報）。成功回 True。"""
+    """data: {縣市: {要素: [{t, ...}]}}（縣市一週預報）。成功回 True。
+
+    逐日 5 欄（Liu 2026-12-31 任務 20261231-01；7 天太壓迫）。首頁雨區圖仍用 columns() 的併欄版。
+    """
     try:
-        cols = columns(today)
-        keys = [[d.isoformat() for d in c] for c in cols]
-        rows = [(name, [partial_cell(data, ns, k) for k in keys]) for name, ns in REGIONS]
+        cols = [today + timedelta(days=i) for i in range(1, 6)]
+        rows = [(name, [partial_cell(data, ns, [day.isoformat()]) for day in cols]) for name, ns in REGIONS]
         title = headline(home_days, today)
         home = [cell for cell, _ in dict(rows)[HOME_REGION]]
         if title is None or any(c is None for c in home):
             return False
         from PIL import Image, ImageDraw
-        img = Image.new("RGB", (1080, 1420), BG)
+        img = Image.new("RGB", (1080, 1800), BG)
         d = ImageDraw.Draw(img)
 
         def t(x, y, s, size, color=INK, anchor="mm", weight="Bold"):
@@ -133,39 +135,43 @@ def render_cold(path, data, home_days, today, stamp):
 
         t(540, 78, title[0], 96, BLUE)
         t(540, 178, title[1], 54, RED)
-        xs = [254 + i * 199 for i in range(4)]
+        w = 178
+        xs = [146 + i * (w + 6) for i in range(len(cols))]
         prev_hi = None
-        for x, col, cell in zip(xs, cols, home):
-            label = f"{WEEK[col[0].weekday()]} {col[0].day}" if len(col) == 1 else \
-                f"{WEEK[col[0].weekday()]}{WEEK[col[1].weekday()]} {col[0].day}–{col[1].day}"
-            d.rounded_rectangle([x, 246, x + 188, 312], 30, fill=BLUE)
-            t(x + 94, 278, label, 36 if len(col) == 1 else 30, "#FFFFFF")
-            note = column_note(prev_hi, cell)
-            t(x + 94, 340, note if len(col) == 1 else f"兩天合併・{note}", 28 if len(col) == 1 else 22, SUB)
+        for x, day, cell in zip(xs, cols, home):
+            d.rounded_rectangle([x, 236, x + w, 340], 24, fill=BLUE)
+            t(x + w // 2, 266, "週" + WEEK[day.weekday()], 30, "#FFFFFF")
+            t(x + w // 2, 312, f"{day.month}/{day.day}", 38, "#FFFFFF")
+            for j, word in enumerate(column_note(prev_hi, cell).split("、")):
+                t(x + w // 2, 370 + j * 34, word, 28, SUB)
             prev_hi = cell[1]
-        y = 374
+        y = 432
         for name, cells in rows:
             mine = name == HOME_REGION
-            d.rounded_rectangle([24, y, 1056, y + 124], 22, fill=SEL if mine else CARD,
+            d.rounded_rectangle([14, y, 1070, y + 176], 22, fill=SEL if mine else CARD,
                                 outline=BLUE if mine else LINE, width=3 if mine else 2)
-            t(138, y + 62, name, 42)
+            t(78, y + 88, name, 36)
             for x, (cell, missing) in zip(xs, cells):
-                d.rounded_rectangle([x, y + 10, x + 188, y + 114], 18, fill=FILL[cell[2]] if cell else LINE)
+                c = x + w // 2
+                d.rounded_rectangle([x, y + 8, x + w, y + 168], 18, fill=FILL[cell[2]] if cell else LINE)
                 if cell:
-                    t(x + 94, y + (58 if missing else 46), f"{cell[0]}–{cell[1]}°", 40 if missing else 48)
-                    t(x + 94, y + (95 if missing else 90), cell[2], 22 if missing else 28, SUB)
+                    t(c, y + 44, f"{cell[1]}°", 54)
+                    t(c, y + 101, f"{cell[0]}°", 54, BLUE)
                 else:
-                    t(x + 94, y + 46, "缺資料", 36, SUB)
+                    t(c, y + 72, "缺資料", 36, SUB)
                 if missing:
-                    # 有資料時放在溫度上方（溫度略縮小下移），整區缺時放在「缺資料」下方
-                    t(x + 94, y + (25 if cell else 90), f"缺 {missing} 縣市", 20, RED)
-            y += 136
-        t(32, y + 22, "各區為區內縣市最低到最高（併欄取兩天）；低溫屬清晨那天；竹東為鄉鎮預報", 24, SUB, "lm", "Regular")
-        t(32, y + 62, f"資料：中央氣象署一週預報・{stamp}", 26, SUB, "lm", "Regular")
+                    t(c, y + 147, f"缺 {missing} 縣市", 26, RED)
+                elif cell:
+                    t(c, y + 147, cell[2], 26, SUB)
+            y += 188
+        notes = [("每格上面＝最高溫、下面（藍字）＝最低溫；底色黃晴、灰陰、藍雨", SUB),
+                 ("區內縣市最低到最高；低溫屬清晨那天；竹東為鄉鎮預報", SUB),
+                 (f"資料：中央氣象署一週預報・{stamp}", SUB)]
         if any(missing for _, cells in rows for _, missing in cells):
-            t(32, y + 100, "標「缺 N 縣市」的格子只用有資料的縣市計算", 24, RED, "lm", "Regular")
-            y += 38
-        img.crop((0, 0, 1080, y + 96)).save(path, "JPEG", quality=90)
+            notes.append(("標「缺 N 縣市」的格子只用有資料的縣市計算", RED))
+        for i, (line, color) in enumerate(notes):
+            t(24, y + 24 + i * 40, line, 28, color, "lm", "Regular")
+        img.crop((0, 0, 1080, y + 24 + len(notes) * 40)).save(path, "JPEG", quality=90)
         return True
     except Exception as e:
         print("低溫特報表失敗", type(e).__name__)
