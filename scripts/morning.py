@@ -210,7 +210,7 @@ OBS_MAX_AGE = timedelta(hours=2)
 
 def night_rain(section, now):
     """obs.json 的 rain 段 → {區名: (是否有雨, 有雨站數, 站數, 竹東周邊有雨站數, 周邊站數)}。
-    只在早報（清晨）用。觀測抓不到、沿用舊資料或超過 2 小時回 {}，不猜。"""
+    只在清晨有意義（經 night_record 取用）。觀測抓不到、沿用舊資料或超過 2 小時回 {}，不猜。"""
     try:
         if not section.get("ok") or section.get("stale") or now - datetime.fromisoformat(section["fetched"]) > OBS_MAX_AGE:
             return {}
@@ -230,6 +230,17 @@ def night_rain(section, now):
         wet = hit >= len(got) * NIGHT_SHARE or (len(near) >= HOME_MIN and near_hit * 2 >= len(near))
         out[name] = (wet, hit, len(got), near_hit, len(near))
     return out
+
+
+def night_record(section, state, now):
+    """今天的夜雨判定。「過去 6 小時」只有在清晨（END 之前）才涵蓋夜裡；之後重建沿用早上記在
+    state 的判定，不拿白天的累積量洗掉（任務 20270101-02）。清晨這輪觀測抓不到也沿用當天已記的。
+    當天沒記過就回 {}（改走代理判定），不猜。"""
+    saved = (state or {}).get("night_rain") or {}
+    kept = (saved.get("regions") or {}) if saved.get("date") == now.date().isoformat() else {}
+    if now.time() < END:
+        return night_rain(section, now) or kept
+    return kept
 
 
 ALL_DAY_COLD = 15             # 竹東今天 6 時後最高溫 ≤ 此值 → 判讀用「全天」級用詞
@@ -1010,7 +1021,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     summaries = {c: county_summary(data[c], now.date().isoformat()) for _, cs in REGIONS for c in cs if c in data}
     regs = regions(summaries)
     obs_rain = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("rain") or {})
-    night = night_rain(obs_rain, now)
+    night = night_record(obs_rain, state, now)
     felt = feel.lowest(feel.load(outdir), now.date().isoformat(), 6, now)
     for r in regs:
         if r["name"] == "竹、苗" and felt:
@@ -1149,6 +1160,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
                 print("低溫特報表資料讀不到：", source, type(e).__name__)
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "warn_charts": warn_charts, "prev_temps": prev,
+                      "night_rain": {"date": now.date().isoformat(), "regions": night} if night else None,
                       "headline": extra.get("headline"), "home": extra.get("home"), "radiative": extra.get("radiative"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
