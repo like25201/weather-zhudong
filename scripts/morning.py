@@ -243,6 +243,17 @@ def night_record(section, state, now):
     return kept
 
 
+# 清晨之後重建時，沿用早上這幾項（連同六區 regs：各時段雨率、高低溫、體感詞依據）
+SNAP_KEYS = ("headline", "home", "duration", "judgement", "sketch")
+
+
+def morning_snapshot(state, now):
+    """08:00 起重建要沿用的早上早報內容（任務 20270101-02 追補）：下午抓到的預報已沒有清晨時段，
+    重算會洗掉體感、低溫持續、早時段與雨率。清晨、或當天沒存過回 None，不猜。"""
+    snap = (state or {}).get("morning_snap") or {}
+    return snap if now.time() >= END and snap.get("date") == now.date().isoformat() else None
+
+
 ALL_DAY_COLD = 15             # 竹東今天 6 時後最高溫 ≤ 此值 → 判讀用「全天」級用詞
 
 
@@ -1106,6 +1117,21 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
             extra["judgement"] = (lines + extra.get("judgement", []))[:JUDGE_MAX]
     except Exception as e:
         print("規則判讀略過", type(e).__name__)
+    snap = morning_snapshot(state, now)
+    if snap:                    # 上面用午後資料算出的這幾項整批換回早上版
+        regs = snap["regs"]
+        for k in SNAP_KEYS:
+            extra.pop(k, None)
+        extra.update(snap["extra"])
+        made = datetime.fromisoformat(snap["made"])
+        note += f"。清晨數值沿用 {made:%H:%M}"
+        print(f"早報：{END:%H:%M} 後重建，沿用 {made:%H:%M} 早上的分區、體感、低溫持續與判讀")
+    elif now.time() >= END:     # 沒有早上紀錄就照現有資料降級，圖上寫明
+        note += "。無清晨紀錄，早上時段可能缺"
+        print("早報：沒有當天清晨紀錄，照午後資料產圖（早上時段可能缺）")
+    else:                       # 清晨產圖：存下來給之後重建沿用
+        snap = {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"),
+                "regs": regs, "extra": {k: extra[k] for k in SNAP_KEYS if k in extra}}
     try:
         draw(os.path.join(statedir, "img.jpg"), now, regs, note, None, rain_path, **extra)
     except TypeError:
@@ -1161,6 +1187,7 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     dump(state_path, {"date": now.date().isoformat(), "made": now.isoformat(timespec="seconds"), "mode": mode, "layout": LAYOUT,
                       "warn_charts": warn_charts, "prev_temps": prev,
                       "night_rain": {"date": now.date().isoformat(), "regions": night} if night else None,
+                      "morning_snap": snap,
                       "headline": extra.get("headline"), "home": extra.get("home"), "radiative": extra.get("radiative"), "judgement": extra.get("judgement"), "distribution": has_dist, "outlook": has_outlook,
                       "outlook_triggered": triggered, "warning": warning,
                       "warning_items": warning_items,
