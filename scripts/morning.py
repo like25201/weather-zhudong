@@ -1143,8 +1143,14 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     same_day = bool(state) and state.get("date") == now.date().isoformat() and datetime.fromisoformat(state["made"]).time() >= START
     # 分布圖/週展望圖：產不出來就沒有，不擋早報與部署。
     stamp = f"{now:%m/%d %H:%M} 產圖"
-    has_dist = insights.render_distribution(os.path.join(statedir, "distribution.jpg"),
-                                            distribution_periods(data, now.date().isoformat()), stamp)
+    periods = distribution_periods(data, now.date().isoformat())
+    if now.time() < END:        # snap 就是這輪清晨紀錄，分布圖清晨列一起存
+        snap["dawn"] = periods[0][1]
+    elif snap and snap.get("dawn"):
+        periods[0] = (f"清晨（沿用 {datetime.fromisoformat(snap['made']):%H:%M}）", snap["dawn"])
+    else:
+        periods[0] = ("清晨（無清晨紀錄，可能缺）", periods[0][1])
+    has_dist = insights.render_distribution(os.path.join(statedir, "distribution.jpg"), periods, stamp)
     region_days = outlook_region_days(data, now)
     # 竹東鄉鎮一週預報涵蓋七日（forecast.json insights.days），放展望圖第一列，
     # 六區縣市資料涵蓋外的日子明標無資料——12/19-20 這類事件才看得到。
