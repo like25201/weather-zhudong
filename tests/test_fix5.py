@@ -27,7 +27,7 @@ class TestMultiWarning(unittest.TestCase):
         self.assertIn("低溫約 13°", warn["text"])
         self.assertIn("12/19", warn["text"])
         self.assertIn("降雨機率升至 80%", warn["text"])
-        self.assertIn("保暖", warn["text"])
+        self.assertIn("低溫約 13°", warn["text"])
         self.assertNotIn("帶傘", warn["text"])
         self.assertIn("降雨機率升至", warn["text"])
 
@@ -36,7 +36,7 @@ class TestMultiWarning(unittest.TestCase):
         days = [day("2026-12-17", 16, 24, 20), day("2026-12-18", 13, 19, 80)]
         warn = insights.early_warning(days)
         self.assertEqual(len(warn["items"]), 1)
-        self.assertIn("保暖", warn["items"][0]["text"])
+        self.assertIn("低溫約 13°", warn["items"][0]["text"])
         self.assertNotIn("帶傘", warn["items"][0]["text"])
         self.assertIn("降雨機率升至", warn["items"][0]["text"])
 

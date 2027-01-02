@@ -508,10 +508,8 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
     事件：未來 1-3 天低溫 <=13°（20261229-01 由 15° 改）、單日高溫降 >=4°、降雨機率 >=60%
     且較今日上升 >=30 個百分點。回傳含事件日期的 dict 供去重。
 
-    措辭分級（修正包3，2026-12-15 實測教訓）：提醒只提實際觸發的
-    原因——只有低溫就只提保暖，降雨只講機率事實、不寫叫人準備雨具的話（20261229-01），
-    降溫提降幅。舊版固定寫「留意保暖與降雨」，12/16 降雨機率
-    僅 0%/20% 也提降雨，屬過度警示、傷信任。
+    措辭：只列實際觸發的天氣事實（低溫、降幅、台北冷空氣等級、降雨機率），
+    不寫衣著／裝備提醒（任務 20270102-01）。沒觸發的原因不提（修正包3）。
     """
     if len(days) < 2:
         return None
@@ -528,7 +526,7 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
     spell = days[0]["lo"] if days[0].get("lo") is not None and days[0]["lo"] <= WARN_LOW else None
     level = rank_of(days[0])
     for prev, cur in zip(days, days[1:4]):
-        tags, advice, marks = [], [], {}
+        tags, marks = [], {}
         low = cur.get("lo")
         new_low = low is not None and low <= WARN_LOW and (spell is None or low <= spell - WARN_UPGRADE["lo"])
         new_cold = rank_of(cur) > level
@@ -537,37 +535,31 @@ def early_warning(days, today=None, county_pops=None, taipei=None):
         level = rank_of(cur)
         if new_low:
             tags.append(f"低溫約 {round(cur['lo'])}°")
-            advice.append("注意保暖")
             marks["lo"] = round(cur["lo"])
         drop = high_drop(prev, cur)
         if drop is not None and drop >= DROP_MIN:
             tags.append(f"高溫降約 {drop}°")
-            if "注意保暖" not in advice:
-                advice.append("留意降溫、適時添衣")
             marks["drop"] = drop
         tc = cold_clause(taipei, cur.get("date"))      # 冷空氣等級只看台北預報低溫；沒資料就不寫等級
         if tc and new_cold:
             tags.append(tc)
-            if "注意保暖" not in advice:
-                advice.insert(0, "注意保暖")
             marks["cold"] = COLD_RANK[cold_level((taipei or {}).get(cur.get("date")))]
         cpop = pop_of(cur)
         if cpop is not None and cpop >= 60 and cpop - base_pop >= 30:
             tags.append(f"降雨機率升至 {round(cpop)}%")
             marks["rain"] = round(cpop)
         if tags:
-            hits.append((cur["date"], tags, advice, marks))
+            hits.append((cur["date"], tags, marks))
     if not hits:
         return None
     # 修正包5（2026-12-16 Liu 拍板）：窗口內所有達門檻事件多筆並列，
     # 不再只取最早一筆——舊版 12/17 低溫遮住 12/19 降雨機率 80%。
     # 同一天的低溫/降溫/降雨已在上面合併成一筆，不重複列。
     items = []
-    for date, tags, advice, marks in hits:
+    for date, tags, marks in hits:
         label = f"{int(date[5:7])}/{int(date[8:10])}"
         items.append({"date": date, "marks": marks,
-                      "text": f"{label} 竹東一帶將有明顯變化（{'、'.join(tags)}）"
-                              + (f"，請{'，'.join(advice)}" if advice else "") + "。"})
+                      "text": f"{label} 竹東一帶將有明顯變化（{'、'.join(tags)}）。"})
     lines = "\n".join("・" + it["text"] for it in items)
     return {"date": items[0]["date"], "items": items,
             "text": f"天氣提前預警：\n{lines}\n資料：中央氣象署一週預報。"}

@@ -78,7 +78,7 @@ class Warning(unittest.TestCase):
         self.assertIsNotNone(w)
         self.assertIn("台北低溫 10°（預報達寒流）", w["text"])
         self.assertIn("低溫約 13°", w["text"])               # 竹東低溫只寫當地溫度
-        self.assertIn("注意保暖", w["text"])
+        self.assertNotIn("保暖", w["text"])
 
     def test_no_taipei_no_grade(self):
         w = insights.early_warning(self.days)
