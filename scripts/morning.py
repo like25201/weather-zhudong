@@ -11,6 +11,7 @@ import fetch
 import insights
 import notify
 import scene
+import synoptic
 import warning_charts
 
 START, FALLBACK, END = clock(5, 40), clock(6, 10), clock(8, 0)   # 開始、不再等雨量圖、放棄
@@ -290,10 +291,13 @@ def overview_lines(hourly, day, prev, today, word=None, felt=None, rained=False)
         parts.append(("但" if trend == "氣溫回升" else "") + "水氣多")
     if temps and peak is not None:
         cool = max(temps) <= 22 or min(temps) <= 14
-        if peak >= 50 and word in ("乾冷", "寒冷"):     # 格子沒判濕冷，判讀句不能自己判（任務 20270102-03）
-            parts.append("留意降雨")
-        elif peak >= 50:
-            parts.append(("全天濕冷" if all_day else "有雨時濕冷") if cool else "留意降雨")
+        if peak >= 50:
+            # 寫濕冷和寒流／鋒面判讀同一條件（任務 20270102-03）；「全天」另要每一格都達門檻
+            if cool and synoptic.wet_cold(peak, word, rained):
+                whole = all_day and min(v for _, v in pops) >= insights.WET_POP
+                parts.append("全天濕冷" if whole else "有雨時濕冷")
+            else:
+                parts.append("留意降雨")
         elif word == "濕冷":
             parts.append("濕冷")
         elif cool:
@@ -1095,7 +1099,6 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
     except Exception as e:
         print("天氣示意資料略過", type(e).__name__)
     try:    # 規則判讀（測站實測＋竹東預報）：任何一步失敗就不講，早報照做
-        import synoptic
         obs = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("weather") or {})
         fcw = load(os.path.join(outdir, "forecast.json"), {}) or {}
         obs_time = datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None

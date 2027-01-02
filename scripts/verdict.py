@@ -92,13 +92,10 @@ def level_label(word):
     return "寒冷（乾濕未定）" if word == "寒冷" else word
 
 
-def mild_wet_cold(pop, lo, hi, rh, wx):
-    """非冷天能不能寫濕冷（任務 20270102-03）：整天降雨機率 ≥ insights.WET_POP，且不比六區非冷天
-    合併格寬鬆（低溫端 ≤17°、濕度 ≥80%、過半時段天氣現象含「雨」）；高溫另限 ≤22°。缺任一項不寫。"""
-    if None in (pop, lo, hi, rh) or not wx:
-        return False
-    return (pop >= insights.WET_POP and hi <= WET_COLD_HI and lo <= 17 and rh >= 80
-            and sum("雨" in str(w) for w in wx) * 2 > len(wx))
+def mild_wet_cold(pop, hi):
+    """非冷天能不能寫濕冷（任務 20270102-03）：整天降雨機率 ≥ insights.WET_POP 且高溫 ≤22°。
+    晚報是單點判讀，不套六區合併格的濕度／天氣現象／低溫端條件（瓜瓜 23:11 裁決）。"""
+    return None not in (pop, hi) and pop >= insights.WET_POP and hi <= WET_COLD_HI
 
 
 def judge(card):
@@ -128,7 +125,7 @@ def judge(card):
         damp = "濕冷" if word == "濕冷" else None
     elif hi is not None and hi <= WET_COLD_HI:
         whole = min(pops) if len(pops) == 4 and len(got) == 4 else None
-        damp = "濕冷" if mild_wet_cold(whole, lo, hi, card.get("rh"), wx) else "濕涼"
+        damp = "濕冷" if mild_wet_cold(whole, hi) else "濕涼"
     else:
         damp = None
     heavy = level in ("寒流", "強烈大陸冷氣團")
@@ -228,8 +225,7 @@ def outlook(tomorrow, later):
         if insights.cold_day(later.get("lo"), later["hi"]):    # 冷天照三級：兩天都要達濕冷門檻
             damp = min(before, after) >= insights.WET_POP
         else:
-            damp = all(mild_wet_cold(d.get("pop"), d.get("lo"), d.get("hi"), d.get("rh"), d.get("wx"))
-                       for d in (tomorrow, later))
+            damp = all(mild_wet_cold(d.get("pop"), d.get("hi")) for d in (tomorrow, later))
         return "持續濕冷" if damp else "持續有雨"
     return "天氣穩定"
 

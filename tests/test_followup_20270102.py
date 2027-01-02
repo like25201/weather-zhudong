@@ -70,10 +70,6 @@ class MildEvening(unittest.TestCase):
     def test_all_day_60_wet_is_wet_cold(self):
         self.assertEqual(mild((60, 70, 60, 70)), "全天易雨、濕冷，沒有明顯雨停空檔")
 
-    def test_not_looser_than_merged_cell(self):
-        for kw in (dict(rh=79), dict(rh=None), dict(wx="陰"), dict(lo=18)):
-            self.assertNotIn("濕冷", mild((70,) * 4, **kw), kw)
-
     def test_turning_cold_and_cold_air(self):
         self.assertEqual(mild((50,) * 4, today=25), "明天明顯轉冷，整天濕涼")
         head = evening(None, lo=15, hi=20, pops=(70, 10, 10, 10), rh=90, wx=["短暫陣雨"] * 4, taipei=12, felt=None,
@@ -84,7 +80,7 @@ class MildEvening(unittest.TestCase):
         day = lambda pop, **kw: {"lo": 16, "hi": 20, "pop": pop, "rh": 90, "wx": ["短暫陣雨"], **kw}
         self.assertEqual(verdict.outlook(day(50), day(50)), "持續有雨")
         self.assertEqual(verdict.outlook(day(60), day(60)), "持續濕冷")
-        self.assertEqual(verdict.outlook(day(60), day(60, rh=70)), "持續有雨")
+        self.assertEqual(verdict.outlook(day(60), day(60, rh=70)), "持續濕冷")
 
 
 if __name__ == "__main__":
