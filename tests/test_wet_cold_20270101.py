@@ -42,7 +42,7 @@ class WetCold(unittest.TestCase):
         self.assertEqual(morning.phrase(reg(lo=15, hi=19, night_rain=True)), "濕涼")
 
     def test_proxy_only_without_observation(self):
-        self.assertEqual(morning.phrase(reg(felt=10)), "濕冷")
+        self.assertEqual(morning.phrase(reg(felt=10)), "寒冷")      # 20270102-02：代理不成立濕冷
         self.assertNotEqual(morning.phrase(reg(felt=11)), "濕冷")
         self.assertNotEqual(morning.phrase(reg(felt=10, rh=69)), "濕冷")
         self.assertNotEqual(morning.phrase(reg(felt=10, hi=17)), "濕冷")

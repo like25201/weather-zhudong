@@ -58,8 +58,8 @@ class WetCold(unittest.TestCase):
             for pop in (0, 10, 20):
                 self.assertNotEqual(self.word(pop, name), "濕冷", (name, pop))
 
-    def test_higher_pop_keeps_word(self):
-        self.assertEqual(self.word(30), "濕冷")
+    def test_levels_by_pop_not_humidity(self):   # 任務 20270102-02：三級只看降雨，濕度不算
+        self.assertEqual([self.word(p) for p in (30, 40, 60)], ["乾冷", "寒冷", "濕冷"])
 
 
 class Pops(unittest.TestCase):
