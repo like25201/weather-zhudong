@@ -4,7 +4,8 @@
 
 每個詞的依據：
   晴朗／陰天／雷陣雨／陣雨  氣象署竹東逐時「天氣現象」（明天 6–18 時）
-  濕冷  冷天（含寒流類）跟六區「竹、苗」格同一套三級（見 level_word）；非冷天為高溫 ≤22° 且降雨機率達全天雨門檻
+  濕冷  冷天（含寒流類）跟六區「竹、苗」格同一套三級（見 level_word）；非冷天見 mild_wet_cold
+  濕涼  非冷天、高溫 ≤22°、有易雨時段但未達濕冷條件
   乾冷／寒冷（乾濕未定）  冷天的另外兩級，同上
   悶熱  高溫 ≥30° 且白天平均相對濕度 ≥70%
   風和  不使用（卡上規定要有風速依據；主標不需要這個詞）
@@ -91,6 +92,15 @@ def level_label(word):
     return "寒冷（乾濕未定）" if word == "寒冷" else word
 
 
+def mild_wet_cold(pop, lo, hi, rh, wx):
+    """非冷天能不能寫濕冷（任務 20270102-03）：整天降雨機率 ≥ insights.WET_POP，且不比六區非冷天
+    合併格寬鬆（低溫端 ≤17°、濕度 ≥80%、過半時段天氣現象含「雨」）；高溫另限 ≤22°。缺任一項不寫。"""
+    if None in (pop, lo, hi, rh) or not wx:
+        return False
+    return (pop >= insights.WET_POP and hi <= WET_COLD_HI and lo <= 17 and rh >= 80
+            and sum("雨" in str(w) for w in wx) * 2 > len(wx))
+
+
 def judge(card):
     """回傳 {state, head, basis, rain}。state 是任務卡的九種狀態編號 1–8（9＝資料不完整，另外標）。
     head 只取最高一級；basis 是沒被主標講掉的次級依據。"""
@@ -113,8 +123,14 @@ def judge(card):
     used = set()
 
     word = level_word(card, top)
-    # 主標能不能寫濕冷：冷天看三級詞，非冷天照原本的高溫門檻
-    damp = word == "濕冷" if word else hi is not None and hi <= WET_COLD_HI
+    # 主標的濕詞：冷天看三級詞；非冷天高溫 ≤22° 寫濕冷（整天雨達門檻）或濕涼
+    if word:
+        damp = "濕冷" if word == "濕冷" else None
+    elif hi is not None and hi <= WET_COLD_HI:
+        whole = min(pops) if len(pops) == 4 and len(got) == 4 else None
+        damp = "濕冷" if mild_wet_cold(whole, lo, hi, card.get("rh"), wx) else "濕涼"
+    else:
+        damp = None
     heavy = level in ("寒流", "強烈大陸冷氣團")
     # 低溫持續段不含明天時不佔主標，仍寫在依據行（瓜瓜 2026-12-30 07:45）
     holds = bool(lasting) and card.get("lasting_covers", True)
@@ -122,7 +138,7 @@ def judge(card):
         state, head = 4, level if heavy else "低溫持續"
         used.add("cold" if heavy else "lasting")
         if word == "濕冷" or (word is None and wet and damp):
-            head += "濕冷"
+            head += damp
         else:
             if "嚴寒" in (card.get("felt") or ""):
                 head += "來襲，清晨嚴寒" if "清晨" in card["felt"] else "來襲，體感嚴寒"
@@ -132,13 +148,13 @@ def judge(card):
                 head += "，" + level_label(word)
     elif all_day(pops) and change is not None and change <= -CHANGE:
         # 任務卡狀態 6 的雨量同時符合全天雨：依拍板預覽，以轉冷為主標、濕冷併在同一句
-        state, head = 6, "明天明顯轉冷，整天" + ("濕冷" if damp else "易雨")
+        state, head = 6, "明天明顯轉冷，整天" + (damp or "易雨")
         if word and not damp:
             head += "，" + level_label(word)
         used.add("change")
     elif all_day(pops):
         state = 2
-        head = ("全天易雨、濕冷" if damp else "全天易雨") + "，沒有明顯雨停空檔"
+        head = (f"全天易雨、{damp}" if damp else "全天易雨") + "，沒有明顯雨停空檔"
         if word and not damp:
             head += "，" + level_label(word)
     elif pm_rain(pops):
@@ -209,9 +225,11 @@ def outlook(tomorrow, later):
     if diff >= OUT_STEP:
         return "高溫回升"
     if before is not None and after is not None and before >= RAIN_HIGH and after >= RAIN_HIGH:
-        damp = later["hi"] <= WET_COLD_HI
         if insights.cold_day(later.get("lo"), later["hi"]):    # 冷天照三級：兩天都要達濕冷門檻
             damp = min(before, after) >= insights.WET_POP
+        else:
+            damp = all(mild_wet_cold(d.get("pop"), d.get("lo"), d.get("hi"), d.get("rh"), d.get("wx"))
+                       for d in (tomorrow, later))
         return "持續濕冷" if damp else "持續有雨"
     return "天氣穩定"
 

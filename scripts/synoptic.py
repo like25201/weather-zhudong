@@ -5,6 +5,8 @@ import math
 import re
 from datetime import datetime, timedelta
 
+import insights
+
 # 氣壓門檻（hPa）：低地測站氣壓前 20 名的中位數，粗略當海平面氣壓用
 HP_STRONG, HP_MID = 1024.0, 1020.0
 GUST_STRONG = 17.2          # m/s，約 8 級
@@ -118,7 +120,15 @@ def sentence_high(hp, mon, f):
     return None
 
 
-def sentence_front(overview, f, now):
+def wet_cold(peak, word=None, rained=False):
+    """判讀句能不能寫濕冷（任務 20270102-03）：夜雨實測，或降雨機率 ≥ insights.WET_POP；
+    竹苗格是乾冷／寒冷（乾濕未定）時不寫，不和格子矛盾。"""
+    if word in ("乾冷", "寒冷"):
+        return False
+    return rained or peak >= insights.WET_POP
+
+
+def sentence_front(overview, f, now, word=None, rained=False):
     """2 鋒面通過：概況沒提「鋒面」不講。時間窗取降雨機率 ≥50% 的連續時段；沒有就用風向轉北時刻。"""
     if "鋒面" not in (overview or ""):
         return None
@@ -137,7 +147,9 @@ def sentence_front(overview, f, now):
                 b = max(b, y)
         peak = max(p for _, _, p in wet)
         extra = "、風向轉北" if shift and a - timedelta(hours=3) <= shift <= b else ""
-        return f"鋒面通過轉濕冷：{_hr(max(a, now))}–{_hr(b)} 時，降雨機率 {peak:.0f}%{extra}"
+        # 未達濕冷門檻：只講降雨；有實際降溫依據才寫「轉冷」
+        label = "轉濕冷" if wet_cold(peak, word, rained) else ("轉冷、留意降雨" if drop else "、留意降雨")
+        return f"鋒面通過{label}：{_hr(max(a, now))}–{_hr(b)} 時，降雨機率 {peak:.0f}%{extra}"
     if shift and drop:
         return f"鋒面通過轉冷：{_hr(shift)} 時前後風向轉北，降溫 {drop}°"
     return None
@@ -163,7 +175,7 @@ def sentence_dry(f, skip):
     return None
 
 
-def cold_wave_lines(mon, hp, f):
+def cold_wave_lines(mon, hp, f, word=None, rained=False):
     """寒流等級（任務 20261227-01）：第一行只講判讀、不放數字（溫度與降雨已在結論與六區）；
     氣壓等依據退到第二行。沒有任何事實可講就回空清單，沿用一般判讀。"""
     facts_ = []
@@ -171,7 +183,7 @@ def cold_wave_lines(mon, hp, f):
         facts_.append("偏北風持續送冷空氣")
     p12 = [p for a, _, p in f["pops"] if a <= f["pops"][0][0] + timedelta(hours=9)] if f["pops"] else []
     if p12 and max(p12) >= 50:
-        facts_.append("有雨濕冷")
+        facts_.append("有雨濕冷" if wet_cold(max(p12), word, rained) else "留意降雨")
     elif p12 and max(p12) <= 20 and f["rh"] is not None and f["rh"] <= 75:
         facts_.append("空氣偏乾")
     if f["temps"] and min(f["temps"], key=lambda x: x[1])[0].hour <= 8:
@@ -185,19 +197,20 @@ def cold_wave_lines(mon, hp, f):
     return out
 
 
-def judge(stations, hourly, overview, now, obs_time=None, windward_pop=None, cold_wave=False):
+def judge(stations, hourly, overview, now, obs_time=None, windward_pop=None, cold_wave=False,
+          word=None, rained=False):
     """回傳判讀句清單（依優先順序）。測站資料超過 2 小時沒更新或抓取時間未知就不用氣壓與風；每句帶依據數字，沒依據不生成。"""
     fresh = bool(stations) and obs_time is not None and now - obs_time <= STALE
     mon = monsoon(stations) if fresh else None
     hp = high_pressure(stations) if fresh else None
     f = forecast_facts(hourly, now)
     if cold_wave:
-        lines = cold_wave_lines(mon, hp, f)
+        lines = cold_wave_lines(mon, hp, f, word, rained)
         if lines:
             return lines
     out = []
     high = sentence_high(hp, mon, f)
-    front = sentence_front(overview, f, now)
+    front = sentence_front(overview, f, now, word, rained)
     wind = sentence_windward(mon, windward_pop)
     dry = sentence_dry(f, skip=bool(front or wind))
     for s in (high, front, wind, dry):

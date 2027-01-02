@@ -14,7 +14,7 @@ URL = (f"{API}?latitude={fetch.HOME[0]}&longitude={fetch.HOME[1]}"
 FILE = "feel.json"
 MAX_AGE = timedelta(hours=12)
 HEAVY = ("寒流", "強烈大陸冷氣團")                  # 只有這兩級才加重體感詞
-WORDS = ((6, "嚴寒"), (10, "寒冷"))                 # 體感（四捨五入後）≤6 嚴寒、≤10 寒冷
+WORDS = ((6, "嚴寒"), (10, "偏寒"))                 # 體感（四捨五入後）≤6 嚴寒、≤10 偏寒（不和三級詞「寒冷」混用）
 # 最低體感出現時段（Liu 2026-12-26）：(該時段最後一個整點, 名稱)
 PERIODS = ((4, "凌晨"), (8, "清晨"), (10, "上午"), (13, "中午"), (15, "下午"), (18, "傍晚"), (23, "晚上"))
 
@@ -93,7 +93,7 @@ def phrase(low, taipei_low):
 
 def redundant(doc, day, start_hour, value, temps):
     """體感沒有多給資訊就省略（任務 20261229-01，早晚報同一條）：不低於當日低溫，或和同時段氣溫
-    差不到 2° 又沒到寒冷（≤10°）／悶熱（≥30°）。value＝lowest() 的體感值；temps＝{時: 氣溫}。"""
+    差不到 2° 又沒到偏寒（≤10°）／悶熱（≥30°）。value＝lowest() 的體感值；temps＝{時: 氣溫}。"""
     if value is None or not temps:
         return False
     at = {int(r["t"][11:13]): float(r["at"]) for r in doc["data"]
@@ -107,7 +107,7 @@ def today_line(fc, doc, now, taipei_low):
     """早報用：「竹東今天 8–11°，清晨體感約 3°（模式估算）」。氣溫（氣象署逐時預報）與體感
     都取今天 6 時以後；任一邊缺就整句不寫（回 None）。
     體感沒有多給資訊時只留氣溫（任務 20261229-01）：體感不低於當日低溫，或和同時段氣溫
-    差不到 2° 又沒到寒冷（≤10°）／悶熱（≥30°）。"""
+    差不到 2° 又沒到偏寒（≤10°）／悶熱（≥30°）。"""
     day = now.date().isoformat()
     low = lowest(doc, day, 6, now)
     sec = (fc or {}).get("hourly") or {}

@@ -1100,8 +1100,11 @@ def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_char
         fcw = load(os.path.join(outdir, "forecast.json"), {}) or {}
         obs_time = datetime.fromisoformat(obs["fetched"]) if obs.get("fetched") else None
         wpops = [p for r in regs if r["name"].startswith("北") for p in r["pops"] if p is not None]   # 東北季風迎風面＝北部（北、桃）
+        home = next((r for r in regs if r["name"] == "竹、苗"), None)    # 判讀句的濕冷跟竹苗格一致
         said = synoptic.judge(obs.get("data") or [], ((fcw.get("hourly") or {}).get("data")) or {}, overview or "", now, obs_time,
-                              windward_pop=max(wpops) if wpops else None, cold_wave=cold_wave)
+                              windward_pop=max(wpops) if wpops else None, cold_wave=cold_wave,
+                              word=phrase(home) if home and home["hi"] is not None else None,
+                              rained=bool(home and home.get("night_rain")))
         if said:
             extra["judgement"] = [x for x in said if not x.startswith("冷高壓偏強")][:JUDGE_MAX]   # Liu 2026-12-24 不要這句
     except Exception as e:

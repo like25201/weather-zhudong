@@ -128,7 +128,9 @@ class Boundaries(unittest.TestCase):
         self.assertEqual(verdict.outlook(d(20, 10), d(23, 10)), "高溫回升")
         self.assertEqual(verdict.outlook(d(20, 10), d(17, 10)), "明顯轉冷")
         self.assertEqual(verdict.outlook(d(20, 70), d(21, 20)), "轉晴回暖")
-        self.assertEqual(verdict.outlook(d(20, 70), d(20, 60)), "持續濕冷")
+        # 20270102-03：非冷天要兩天都達合併格同級條件才寫濕冷
+        w = lambda hi, pop: {"lo": 16, "hi": hi, "pop": pop, "rh": 90, "wx": ["短暫陣雨"]}
+        self.assertEqual(verdict.outlook(w(20, 70), w(20, 60)), "持續濕冷")
         self.assertEqual(verdict.outlook(d(30, 70), d(30, 60)), "持續有雨")
         self.assertEqual(verdict.outlook(d(20, 10), d(22, 10)), "天氣穩定")
         self.assertEqual(verdict.outlook(d(20, 10), None), "")

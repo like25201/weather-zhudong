@@ -67,7 +67,7 @@ def state(lo=18, hi=23, pops=(10, 10, 10, 10), wx="多雲", today=None, taipei=1
 # 編號 → (檔名, 說明, 參數)；數字照任務卡的舉例
 NINE = {
     1: ("sunny", "風和日麗無雨", dict(lo=18, hi=26, pops=(0, 10, 10, 0), wx="晴", today=25, felt=(18, 27), later=((18, 26, 10), (19, 27, 10)))),
-    2: ("all-day-rain", "全天雨濕冷", dict(lo=15, hi=20, pops=(70, 70, 60, 70), wx="短暫陣雨", today=20, taipei=16, felt=(14, 20), later=((16, 22, 60), (17, 24, 20)))),
+    2: ("all-day-rain", "全天雨濕冷", dict(lo=15, hi=20, pops=(70, 70, 60, 70), wx="短暫陣雨", rh=85, today=20, taipei=16, felt=(14, 20), later=((16, 22, 60), (17, 24, 20)))),
     3: ("part-rain", "時段雨", dict(lo=16, hi=22, pops=(80, 70, 20, 10), wx="多雲短暫雨", today=21, felt=(16, 22), later=((17, 24, 10), (18, 25, 10)))),
     4: ("cold-alert", "寒流＋橙色特報", dict(lo=7, hi=13, pops=(10, 10, 10, 10), wx="多雲", today=15, taipei=9, felt=(4, 12), alert="橙色", later=((8, 14, 10), (10, 18, 10)),
         lasting_temps=[(f"2026-12-{d}T{h:02d}:00:00+08:00", 7 if h < 9 else 13 if d == 29 else 18 if h == 15 else 11) for d in (29, 30) for h in range(0, 24, 3)])),

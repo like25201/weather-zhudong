@@ -76,7 +76,7 @@ class Value(unittest.TestCase):
     def test_word_needs_cold_level_and_low_value(self):
         self.assertEqual(feel.phrase((3, "清晨"), 10), "清晨體感約 3° 嚴寒（模式估算）")
         self.assertEqual(feel.phrase((6, "清晨"), 12), "清晨體感約 6° 嚴寒（模式估算）")
-        self.assertEqual(feel.phrase((7, "清晨"), 12), "清晨體感約 7° 寒冷（模式估算）")
+        self.assertEqual(feel.phrase((7, "清晨"), 12), "清晨體感約 7° 偏寒（模式估算）")
         self.assertEqual(feel.phrase((11, "清晨"), 10), "清晨體感約 11°（模式估算）")
         self.assertEqual(feel.phrase((3, "清晨"), 13), "清晨體感約 3°（模式估算）")    # 只到大陸冷氣團
         self.assertEqual(feel.phrase((3, "清晨"), None), "清晨體感約 3°（模式估算）")
