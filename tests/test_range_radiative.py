@@ -44,7 +44,7 @@ class Range(unittest.TestCase):
         for lo in (8, 13, 14):
             r = {"name": "竹、苗", "lo": lo, "hi": 22, "pops": [10], "wx": ["晴"], "rh": 70}
             self.assertNotEqual(morning.phrase(r), "溫差稍大", lo)
-        self.assertEqual(morning.phrase(region(self.regs)), "夜晨寒冷")
+        self.assertEqual(morning.phrase(region(self.regs)), "乾冷")
 
     def test_morning_evening_card_and_site_same_values(self):
         card = {}

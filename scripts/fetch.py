@@ -490,7 +490,7 @@ def _fresh_data(sec):
     return None
 
 
-def town_insights(weekly, hourly=None, taipei_weekly=None):
+def town_insights(weekly, hourly=None, taipei_weekly=None, word=None, night_rain=None):
     """竹東一句話結論＋提前預警（規則式，insights.py）。估不到回空 dict，不擋部署。"""
     import insights
     days = insights.daily_series(weekly)
@@ -501,6 +501,8 @@ def town_insights(weekly, hourly=None, taipei_weekly=None):
              "hi": None if today["hi"] is None else round(today["hi"]),
              "pops": [None if today["pop"] is None else round(today["pop"])],
              "wx": today["wx"], "rh": today["rh"]}]
+    if night_rain is not None:
+        regs[0]["night_rain"] = night_rain
     tomorrow = None
     if len(days) > 1 and days[1]["hi"] is not None:
         tomorrow = [{"name": "竹、苗", "lo": round(days[1]["lo"] or 0), "hi": round(days[1]["hi"]),
@@ -519,7 +521,7 @@ def town_insights(weekly, hourly=None, taipei_weekly=None):
         got = [insights._num(r.get("ProbabilityOfPrecipitation")) for r in (hourly or {}).get("3小時降雨機率", [])
                if (r.get("t") or "").startswith(today["date"]) and a <= int(r["t"][11:13]) < b]
         slots.append((name, max((v for v in got if v is not None), default=None)))
-    return {"headline": insights.headline(regs, tomorrow, scope="竹東", days=days, today_iso=today["date"], taipei=tp, slots=slots),
+    return {"headline": insights.headline(regs, tomorrow, scope="竹東", days=days, today_iso=today["date"], taipei=tp, slots=slots, word=word),
             "warning": warn["text"] if warn else None,
             "warning_items": warn["items"] if warn else [],
             "days": [{**d, "wx": d["wx"][:2]} for d in days[:7]]}

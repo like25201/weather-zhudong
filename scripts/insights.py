@@ -19,7 +19,7 @@ def _num(v):
         return None
 
 
-# 濕冷的代理條件（任務 20270101-01）：只在雨量觀測拿不到時用（濕度高、陰天不單獨成立濕冷）。
+# 體感代理條件（任務 20270101-01）：只在雨量觀測拿不到時用；20270102-02 起只成立「寒冷」，不成立濕冷。
 PROXY_FELT, PROXY_RH, PROXY_HI = 10, 70, 16
 
 
@@ -31,6 +31,21 @@ def proxy_damp_cold(r):
     return felt <= PROXY_FELT and rh >= PROXY_RH and hi <= PROXY_HI and sum("陰" in str(w) for w in wx) * 2 >= len(wx)
 
 
+# 冷天（低溫端 ≤14° 或高溫 ≤18°）三級（任務 20270102-02），六區格與網站 headline 共用。
+# 濕冷＝夜裡雨量站實測有雨，或最高降雨機率 ≥ WET_POP；
+# 寒冷＝降雨機率 ≥ MID_POP 但未達 WET_POP、缺降雨機率、或沒有夜雨觀測而體感代理成立（乾濕不下定論）；
+# 乾冷＝其餘。濕度與天氣現象的「雨」字都不單獨成立濕冷。
+LEVELS = ("濕冷", "寒冷", "乾冷")
+WET_POP, MID_POP = 60, 40
+
+
+def cold_word(pop):
+    """冷天只看降雨機率時的三級詞；pop=None 不猜乾濕。"""
+    if pop is None:
+        return "寒冷"
+    return "濕冷" if pop >= WET_POP else "寒冷" if pop >= MID_POP else "乾冷"
+
+
 def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
     """舒適度用詞（修正包6，Liu 2026-12-16/17 校準）：看清晨低溫+濕度+降雨，
     不被白天高溫拉走。15-17°寫稍涼（17°左右台灣算涼/冷），濕+雨寫濕涼，
@@ -38,16 +53,12 @@ def comfort_phrase(hi, lo=None, pop=None, rh=None, wx=None):
     """
     if hi is None:
         return "無資料"
-    pop = pop or 0
+    known, pop = pop, pop or 0
     wet = pop >= 40 or (wx and "雨" in str(wx))
     damp = rh is not None and rh >= 80
     lo = hi if lo is None else lo
     if lo <= 14 or hi <= 18:
-        # 2026-12-23 分化：濕（雨或相對濕度 ≥80%）→ 濕冷；乾且低溫 ≤12°、日夜溫差 ≥5° → 夜晨寒冷
-        # （冷集中在夜間到清晨，白天回升）；其餘乾冷。六區資料不同就會寫出不同詞，不硬套同一個。
-        if wet or damp:
-            return "濕冷"
-        return "夜晨寒冷" if (lo <= 12 and hi - lo >= 5) else "乾冷"
+        return cold_word(known)
     if lo <= 17:
         if pop >= 60:
             return "濕冷"
@@ -70,13 +81,15 @@ def region_phrase(r):
     if hi is not None:
         low = hi if lo is None else lo
         cold, cool = low <= 14 or hi <= 18, low <= 17
-        # 任務 20270101-01：不只看降雨機率。夜裡雨量站實測有雨 → 濕；沒觀測用體感代理條件
-        if cold and (r.get("night_rain") or proxy_damp_cold(r)):
+        # 任務 20270101-01：不只看降雨機率，夜裡雨量站實測有雨 → 濕
+        if cold and r.get("night_rain"):
             return "濕冷"
         if cool and r.get("night_rain"):
             return "濕涼"
-    return comfort_phrase(r.get("hi"), r.get("lo"), max(pops) if pops else 0,
+    word = comfort_phrase(r.get("hi"), r.get("lo"), max(pops) if pops else None,
                           r.get("rh"), " ".join(r.get("wx", [])))
+    # 沒有夜雨觀測時，體感代理只能說「不確定乾」→ 中間級（任務 20270102-02：濕度不單獨成立濕冷）
+    return "寒冷" if word == "乾冷" and proxy_damp_cold(r) else word
 
 
 DROP_MIN = 4          # 高溫降幅達這個值才算「轉涼」；結論行與預警共用
@@ -369,7 +382,7 @@ def slot_peak(slots):
     return round(top), "／".join(n for n, p in got if p == top)
 
 
-def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today_iso=None, taipei=None, slots=None):
+def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today_iso=None, taipei=None, slots=None, word=None):
     """一句話結論。today/tomorrow: 六區 regs（morning.regions 格式）。
 
     規則：概況文字含鋒面/東北季風就點名；竹苗與北桃降雨機率、溫度
@@ -391,6 +404,8 @@ def headline(today, tomorrow=None, overview="", scope="竹苗", days=None, today
     peak = named or pop_peak(home.get("pops"))
     pop, slot = peak if peak else (0, "")
     phrase = region_phrase(home)
+    if word in LEVELS and phrase in LEVELS:   # 冷天以早報竹苗格的三級詞為準，兩邊不各說各話
+        phrase = word
     if pop >= 60:
         parts.append(f"{scope}降雨機率{slot}最高 {pop}%" if named else f"{slot}{scope}降雨機率最高 {pop}%")
     elif pop >= 40:

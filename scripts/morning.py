@@ -147,51 +147,17 @@ def rain_slots(r):
     return sum("雨" in w for w in wx), len(wx)
 
 
-MERGED = ("中～嘉", "南高屏")   # 原「中～屏」拆成的兩格，沿用同一條濕冷判定
-DRY_POP = 20                    # 區內最高降雨機率 ≤ 此值就不寫濕冷（任務 20261229-01：雨 10% 仍寫濕冷）
-
-
-def not_wet_word(r, damp):
-    """不寫濕冷時的替代詞。"""
-    hi = r["hi"]
-    lo = hi if r.get("lo") is None else r["lo"]
-    if lo > 14 and hi > 18:
-        return "稍涼"
-    if lo <= 12 and hi - lo >= 5:
-        return "夜晨寒冷"
-    wet, _ = rain_slots(r)
-    return "偏冷" if damp or wet else "乾冷"
-
-
-def central_south_word(r, base):
-    """合併縣市多的格子專用（2026-12-25 任務卡 20261225-01）：山區一處有雨或清晨濕度高
-    就整格寫濕冷並不成立。濕度 ≥80% 且過半時段有雨才寫濕冷；降雨機率不單獨成立濕冷。"""
-    if base != "濕冷":
-        return base
-    wet, total = rain_slots(r)
-    damp = r.get("rh") is not None and r["rh"] >= 80
-    if damp and total and wet * 2 > total:
-        return base
-    return not_wet_word(r, damp)
+MERGED = ("中～嘉", "南高屏")   # 原「中～屏」拆成的兩格（晚報 log 另記降雨時段數）
 
 
 def phrase(r):
-    """各區格子的體感詞（只用在分區格；結論行與預警仍用 insights.region_phrase）。
-    最高降雨機率 ≤20% 不寫濕冷（濕度高不單獨成立）；有雨、低溫端 ≤14°（冷詞不被溫差詞蓋掉）
-    或 ≥22° 沿用原詞；高低差 ≥7° 寫「溫差稍大」；清晨 17–19°、白天 22–28°、濕度 <80% 寫「涼爽舒適」。"""
+    """各區格子的體感詞。冷天直接用三級詞（insights.LEVELS，任務 20270102-02，六區同一套）；
+    其餘沿用原詞，高低差 ≥7° 寫「溫差稍大」；清晨 17–19°、白天 22–28°、濕度 <80% 寫「涼爽舒適」。"""
     base = insights.region_phrase(r)
     lo, hi, rh = r.get("lo"), r.get("hi"), r.get("rh")
-    observed = base in ("濕冷", "濕涼") and (r.get("night_rain") or insights.proxy_damp_cold(r))
-    if observed:                 # 實測或體感代理成立的濕冷，不被降雨機率門檻蓋掉
+    if lo is None or hi is None or base in insights.LEVELS:
         return base
-    if r.get("name") in MERGED:
-        base = central_south_word(r, base)
-    if lo is None or hi is None:
-        return base
-    known = [p for p in r.get("pops", []) if p is not None]
-    peak = max(known, default=0)
-    if base == "濕冷" and known and peak <= DRY_POP:
-        base = not_wet_word(r, rh is not None and rh >= 80)
+    peak = max((p for p in r.get("pops", []) if p is not None), default=0)
     if peak >= 40 or "雨" in " ".join(r.get("wx", [])) or lo <= 14 or lo >= 22:
         return base
     if hi - lo >= 7:
@@ -1018,6 +984,32 @@ def seat_weekly(outdir, now):
     return out
 
 
+def relabel(outdir, statedir, now):
+    """網站 headline 跟早報竹苗格用同一個三級詞（任務 20270102-02）。forecast.json 在抓取時算的
+    headline 沒有夜雨判定，這裡用今天清晨早報記下的竹苗格（沒有就用夜雨紀錄）重寫；只改 headline。"""
+    path = os.path.join(outdir, "forecast.json")
+    fc = load(path, {}) or {}
+    ins = fc.get("insights") or {}
+    weekly = fc.get("weekly") or {}
+    if not ins.get("ok") or not (ins.get("data") or {}).get("headline") or not weekly.get("ok"):
+        return
+    state = load(os.path.join(statedir, "state.json")) or {}
+    snap = state.get("morning_snap") or {}
+    cells = snap.get("regs") or [] if snap.get("date") == now.date().isoformat() else []
+    cell = next((r for r in cells if r["name"] == "竹、苗" and r.get("hi") is not None), None)
+    if cell:
+        night = cell.get("night_rain")
+    else:
+        obs_rain = ((load(os.path.join(outdir, "obs.json"), {}) or {}).get("rain") or {})
+        night = night_record(obs_rain, state, now).get("竹、苗", [None])[0]
+    new = fetch.town_insights(weekly.get("data"), (fc.get("hourly") or {}).get("data"),
+                              fetch._fresh_data(fc.get("taipei")),
+                              word=phrase(cell) if cell else None, night_rain=night)
+    if new.get("headline"):
+        ins["data"]["headline"] = new["headline"]
+        dump(path, fc)
+
+
 def build(outdir, statedir, now, mode, key, get_records=None, chart=surface_chart, draw=render, get_week=None):
     state_path = os.path.join(statedir, "state.json")
     state = load(state_path)
@@ -1384,6 +1376,10 @@ def main(argv, env=os.environ):
             msg = str(e) if isinstance(e, (RuntimeError, ValueError)) else type(e).__name__
             print("早報產生失敗", msg)
         publish(argv[1], argv[2], now)
+        try:
+            relabel(argv[1], argv[2], now)
+        except Exception as e:      # headline 維持抓取時的版本，不擋部署
+            print("網站結論行沿用原版", type(e).__name__)
     elif cmd == "push":
         push(argv[1], now, mode, env)
 

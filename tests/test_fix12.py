@@ -118,9 +118,9 @@ class TaipeiSource(unittest.TestCase):
 class Phrase(unittest.TestCase):
     def test_differentiated_by_humidity_and_range(self):
         P = insights.comfort_phrase
-        self.assertEqual(P(17, 11, pop=10, rh=60, wx="晴"), "夜晨寒冷")      # 乾、低溫 ≤12、日夜溫差 ≥5
+        self.assertEqual(P(17, 11, pop=10, rh=60, wx="晴"), "乾冷")          # 任務 20270102-02：冷天三級
         self.assertEqual(P(13, 11, pop=10, rh=60, wx="晴"), "乾冷")          # 乾但日夜溫差小
-        self.assertEqual(P(17, 11, pop=10, rh=88, wx="多雲"), "濕冷")        # 濕
+        self.assertEqual(P(17, 11, pop=10, rh=88, wx="多雲"), "乾冷")        # 濕度不單獨成立濕冷
         self.assertEqual(P(17, 14, pop=10, rh=60, wx="晴"), "乾冷")
         self.assertEqual(P(22, 16, pop=10, rh=60, wx="晴"), "稍涼")          # 15–17° 仍寫稍涼（12/17 校準不變）
 
