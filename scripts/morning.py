@@ -270,10 +270,13 @@ def overview_lines(hourly, day, prev, today, word=None, felt=None, rained=False)
 
     if temps and max(temps) <= ALL_DAY_COLD:
         # 任務 20270101-01：整天冷不能只寫「偏涼」。用詞跟竹苗格同一結論，依據分兩行
-        cold = "全天濕冷" if word == "濕冷" else "全天寒冷"
+        # 任務 20270102-03：跟竹苗格同一套三級；「全天寒冷」只留給乾濕未定，且依據行要寫明
+        unsure = word not in ("濕冷", "乾冷")
+        cold = "全天寒冷" if unsure else f"全天{word}"
         first = "、".join(x for x in (change, f"氣溫{min(temps):g}–{max(temps):g}°",
                                      None if felt is None else f"體感{felt}°") if x)
-        second = "、".join(x for x in ("夜裡雨量站有雨" if rained else None,
+        second = "、".join(x for x in ("乾濕未定" if unsure else None,   # 放最前面，圖上裁尾段也不會掉
+                                      "夜裡雨量站有雨" if rained else None,
                                       None if peak is None else f"雨{peak:g}%",
                                       None if rh is None else f"濕度{rh}%") if x)
         head = "竹東" + (f"{trend}，" if trend and trend != "氣溫變化小" else "") + cold
@@ -287,7 +290,9 @@ def overview_lines(hourly, day, prev, today, word=None, felt=None, rained=False)
         parts.append(("但" if trend == "氣溫回升" else "") + "水氣多")
     if temps and peak is not None:
         cool = max(temps) <= 22 or min(temps) <= 14
-        if peak >= 50:
+        if peak >= 50 and word in ("乾冷", "寒冷"):     # 格子沒判濕冷，判讀句不能自己判（任務 20270102-03）
+            parts.append("留意降雨")
+        elif peak >= 50:
             parts.append(("全天濕冷" if all_day else "有雨時濕冷") if cool else "留意降雨")
         elif word == "濕冷":
             parts.append("濕冷")

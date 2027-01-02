@@ -4,7 +4,8 @@
 
 每個詞的依據：
   晴朗／陰天／雷陣雨／陣雨  氣象署竹東逐時「天氣現象」（明天 6–18 時）
-  濕冷  高溫 ≤22°（氣象署逐時氣溫）且降雨機率達全天雨門檻；寒流類另看最高降雨機率 ≥50%
+  濕冷  冷天（含寒流類）跟六區「竹、苗」格同一套三級（見 level_word）；非冷天為高溫 ≤22° 且降雨機率達全天雨門檻
+  乾冷／寒冷（乾濕未定）  冷天的另外兩級，同上
   悶熱  高溫 ≥30° 且白天平均相對濕度 ≥70%
   風和  不使用（卡上規定要有風速依據；主標不需要這個詞）
 """
@@ -75,6 +76,21 @@ def part_rain(pops):
     return "、".join(SLOT_NAMES[i] for i in wet) + "易雨"
 
 
+def level_word(card, top):
+    """晚報結論的三級詞（任務 20270102-03）：和六區「竹、苗」格同一個詞；格子不是三級詞但竹東是冷天，
+    就用同一套降雨機率門檻判竹東。非冷天回 None（沿用原講法）。top＝竹東明天最高降雨機率。
+    明天的夜裡還沒到，晚報沒有夜雨觀測可用。"""
+    cell = next((r.get("word") for r in card.get("regions") or [] if r.get("name") == "竹、苗"), None)
+    hi = card.get("hi")
+    if cell in ("乾冷", "寒冷") or (hi is not None and insights.cold_day(card.get("lo"), hi)):
+        return cell if cell in insights.LEVELS else insights.cold_word(top)
+    return None
+
+
+def level_label(word):
+    return "寒冷（乾濕未定）" if word == "寒冷" else word
+
+
 def judge(card):
     """回傳 {state, head, basis, rain}。state 是任務卡的九種狀態編號 1–8（9＝資料不完整，另外標）。
     head 只取最高一級；basis 是沒被主標講掉的次級依據。"""
@@ -96,25 +112,35 @@ def judge(card):
     thunder = "雷陣雨" if any("雷" in w for w in wx) else "陣雨"
     used = set()
 
+    word = level_word(card, top)
+    # 主標能不能寫濕冷：冷天看三級詞，非冷天照原本的高溫門檻
+    damp = word == "濕冷" if word else hi is not None and hi <= WET_COLD_HI
     heavy = level in ("寒流", "強烈大陸冷氣團")
     # 低溫持續段不含明天時不佔主標，仍寫在依據行（瓜瓜 2026-12-30 07:45）
     holds = bool(lasting) and card.get("lasting_covers", True)
     if heavy or holds:
         state, head = 4, level if heavy else "低溫持續"
         used.add("cold" if heavy else "lasting")
-        if wet:
+        if word == "濕冷" or (word is None and wet and damp):
             head += "濕冷"
-        elif "嚴寒" in (card.get("felt") or ""):
-            head += "來襲，清晨嚴寒" if "清晨" in card["felt"] else "來襲，體感嚴寒"
         else:
-            head += "來襲" if heavy else ""
+            if "嚴寒" in (card.get("felt") or ""):
+                head += "來襲，清晨嚴寒" if "清晨" in card["felt"] else "來襲，體感嚴寒"
+            else:
+                head += "來襲" if heavy else ""
+            if word:
+                head += "，" + level_label(word)
     elif all_day(pops) and change is not None and change <= -CHANGE:
         # 任務卡狀態 6 的雨量同時符合全天雨：依拍板預覽，以轉冷為主標、濕冷併在同一句
-        state, head = 6, "明天明顯轉冷，整天" + ("濕冷" if hi <= WET_COLD_HI else "易雨")
+        state, head = 6, "明天明顯轉冷，整天" + ("濕冷" if damp else "易雨")
+        if word and not damp:
+            head += "，" + level_label(word)
         used.add("change")
     elif all_day(pops):
         state = 2
-        head = ("全天易雨、濕冷" if hi is not None and hi <= WET_COLD_HI else "全天易雨") + "，沒有明顯雨停空檔"
+        head = ("全天易雨、濕冷" if damp else "全天易雨") + "，沒有明顯雨停空檔"
+        if word and not damp:
+            head += "，" + level_label(word)
     elif pm_rain(pops):
         state, head = 7, ("上午炎熱，" if hot(card) else "") + f"下午易有{thunder}"
     elif felt_hi is not None and felt_hi >= FELT_HOT:
@@ -132,7 +158,7 @@ def judge(card):
     elif diff is not None and diff >= BIG_DIFF:
         state, head = 5, "早晚偏涼、白天回暖，溫差大" if lo <= COOL_LO else "早晚溫差大"
     elif level:
-        state, head = 8, f"{level}影響，早晚偏冷"
+        state, head = 8, f"{level}影響，" + (level_label(word) if word else "早晚偏冷")
         used.add("cold")
     elif wet:
         state, head = 8, "降雨機率偏高"   # 只講降雨事實，不寫帶傘（12/29 09:11 裁決第 1 點）
@@ -150,7 +176,7 @@ def judge(card):
     if alert:
         state = 4
         if not (heavy or holds):
-            head = "低溫特報生效中" + ("，全天易雨" if all_day(pops) else "")
+            head = "低溫特報生效中" + ("，全天易雨" if all_day(pops) else "") + (f"，{level_label(word)}" if word else "")
             used.discard("cold")
 
     basis = []
@@ -183,7 +209,10 @@ def outlook(tomorrow, later):
     if diff >= OUT_STEP:
         return "高溫回升"
     if before is not None and after is not None and before >= RAIN_HIGH and after >= RAIN_HIGH:
-        return "持續濕冷" if later["hi"] <= WET_COLD_HI else "持續有雨"
+        damp = later["hi"] <= WET_COLD_HI
+        if insights.cold_day(later.get("lo"), later["hi"]):    # 冷天照三級：兩天都要達濕冷門檻
+            damp = min(before, after) >= insights.WET_POP
+        return "持續濕冷" if damp else "持續有雨"
     return "天氣穩定"
 
 

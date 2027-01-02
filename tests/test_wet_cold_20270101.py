@@ -85,7 +85,7 @@ class Judgement(unittest.TestCase):
         self.assertEqual(out[0], "竹東氣溫下降，全天濕冷")
         self.assertEqual(out[1], "依據：高溫較昨降9°、氣溫11–13°、體感7°")
         self.assertEqual(out[2], "另：夜裡雨量站有雨、雨20%、濕度74%")
-        self.assertEqual(self.lines([13, 13, 11], word="乾冷", rained=False)[0], "竹東氣溫下降，全天寒冷")
+        self.assertEqual(self.lines([13, 13, 11], word="乾冷", rained=False)[0], "竹東氣溫下降，全天乾冷")
 
     def test_all_day_boundary(self):
         self.assertIn("全天", self.lines([15, 14, 12])[0])
